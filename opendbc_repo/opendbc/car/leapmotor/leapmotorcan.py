@@ -142,3 +142,18 @@ def create_cancel(packer, powertrain_state: dict):
   values["STALK_PUSH"] = STALK_PUSH_UP_CANCEL
   values["COUNTER"] = (int(powertrain_state["COUNTER"]) + 1) % 16
   return packer.make_can_msg("POWERTRAIN_STATE", 2, values)
+
+
+def create_accel_tap(packer, vehicle_state: dict, pedal: float):
+  """Copy of the VCU's latest VEHICLE_STATE (0xB6) with the accelerator pressed, sent to the camera (bus 2) only.
+
+  After a stop behind a close lead the camera holds the car and lets go only for the driver's accelerator: a go from
+  openpilot alone makes it cancel ACC about 3.2 s after the car moves. A press of 12% made it let go within 0.1 s
+  (route 00000044), and it was back to ACC_STATE 3 within 0.25 s of the release. The VCU never sees this copy, so the
+  car does not move from it. Like the cancel, the copy uses the next counter value, so it takes the place of the next
+  real frame. The DBC defines every bit of the frame, so the copy keeps the real values of the others.
+  """
+  values = {k: v for k, v in vehicle_state.items() if k != "CHECKSUM"}
+  values["ACCEL_PEDAL"] = pedal
+  values["COUNTER"] = (int(vehicle_state["COUNTER"]) + 1) % 16
+  return packer.make_can_msg("VEHICLE_STATE", 2, values)

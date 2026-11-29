@@ -29,6 +29,7 @@ class CarState(CarStateBase):
     # the EPS's own effort as it shows up in the driver-torque reading, which lags it (see EPS_TORQUE_LAG)
     self.eps_torque_lagged = FirstOrderFilter(0., CarControllerParams.EPS_TORQUE_LAG, DT_CTRL)
     self.powertrain_state: dict | None = None
+    self.vehicle_state: dict | None = None
     self.dashboard_limit = LimitTracker()
     self.stalk_cancel = False
 
@@ -90,6 +91,9 @@ class CarState(CarStateBase):
     self.lka_received_seen = self.lka_received_seen or lka_received
     ret.steerFaultTemporary = self.lka_received_seen and not lka_received
 
+    # latest VCU frame, copied by the controller for the resume tap; None until received
+    self.vehicle_state = dict(cp.vl['VEHICLE_STATE']) if cp.ts_nanos['VEHICLE_STATE']['COUNTER'] > 0 else None
+
     # gear
     ret.gearShifter = GEARS.get(int(cp.vl['VEHICLE_STATE']['GEAR']), GearShifter.unknown)
 
@@ -117,9 +121,8 @@ class CarState(CarStateBase):
     ret.cruiseState.speed = cp_cam.vl['ADAS_LKA']['ACC_SET_SPEED'] * CV.KPH_TO_MS
     ret.cruiseState.speedCluster = ret.cruiseState.speed
     # TEST BUILD: the cruise standstill hold is never reported, so openpilot pulls away by itself after any stop, when its
-    # plan says so. The stock ACC holds the car after a stop and waits for the accelerator (except right after a stop of
-    # about 2 s, when it pulled away by itself), but stays engaged (ACC_STATE 3) during the hold, so openpilot's request
-    # still replaces the camera's. Whether the car follows a go request during the stock hold is what this build tests.
+    # plan says so. The camera holds the car after a stop behind a close lead and waits for the accelerator; the
+    # controller answers that hold with a short accelerator press of its own (see CarControllerParams.CAMERA_HOLD_ACCEL).
     ret.cruiseState.standstill = False
     # the camera's forward collision warning, shown by openpilot too
     ret.stockFcw = bool(cp_cam.vl['ROAD_SIGNS']['FCW'])

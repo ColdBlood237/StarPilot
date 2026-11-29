@@ -7,7 +7,7 @@
 // flag is set: then openpilot may also replace ADAS_LKA.ACC_ACCEL_REQ while stock ACC stays engaged.
 
 #define LEAPMOTOR_ADAS_LKA          0x83U   // TX from openpilot (stock: front camera), steering angle request
-#define LEAPMOTOR_VEHICLE_STATE     0xB6U   // RX from VCU, accelerator pedal, brake pressed, gear
+#define LEAPMOTOR_VEHICLE_STATE     0xB6U   // RX from VCU, accelerator pedal, brake pressed, gear; TX to camera: resume tap
 #define LEAPMOTOR_POWERTRAIN_STATE  0xB7U   // RX from VCU, stock ACC/LCC engaged; TX to camera: stalk-up cancel only
 #define LEAPMOTOR_WHEEL_SPEEDS      0x184U  // RX from ESC, wheel speeds
 #define LEAPMOTOR_EPS_STEERING      0x18DU  // RX from EPS, steering angle
@@ -27,6 +27,11 @@
 // openpilot builds its frame from a camera frame that can be older than the latest one the panda has seen: on 6 log
 // segments by 0 (88%), 1 (10%), 2 to 6 frames (0.4%). So the camera's last 8 requests (160 ms at 50 Hz) count.
 #define LEAPMOTOR_CAMERA_ACCEL_HISTORY 8U
+// Resume tap (device build): openpilot may show the camera an accelerator press to release its standstill hold, only
+// at a standstill (0.5 m/s at most, in vehicle_speed's units), with controls allowed, the brake released and no more
+// pedal than LEAPMOTOR_TAP_MAX_PEDAL. The VCU never sees it. Must match CarControllerParams.RESUME_TAP_*.
+#define LEAPMOTOR_TAP_MAX_SPEED 500
+#define LEAPMOTOR_TAP_MAX_PEDAL 30U  // raw, 0.4 % per bit
 
 static bool leapmotor_longitudinal = false;
 static int leapmotor_camera_accel[LEAPMOTOR_CAMERA_ACCEL_HISTORY];  // the camera's ADAS_LKA.ACC_ACCEL_REQ, raw
@@ -151,6 +156,17 @@ static bool leapmotor_tx_hook(const CANPacket_t *msg) {
     }
   }
 
+  // The resume tap: only with longitudinal control, controls allowed, at a standstill, with the brake released (both
+  // the real pedal and the copy's bit) and at most LEAPMOTOR_TAP_MAX_PEDAL
+  if (msg->addr == LEAPMOTOR_VEHICLE_STATE) {
+    bool stopped = vehicle_speed.max <= LEAPMOTOR_TAP_MAX_SPEED;
+    bool pedal_ok = (uint8_t)msg->data[11] <= LEAPMOTOR_TAP_MAX_PEDAL;  // ACCEL_PEDAL
+    bool brake_bit = GET_BIT(msg, 99U);                                 // BRAKE_PRESSED
+    if (!leapmotor_longitudinal || !controls_allowed || !stopped || brake_pressed || brake_bit || !pedal_ok) {
+      tx = false;
+    }
+  }
+
   if (msg->addr == LEAPMOTOR_ADAS_LKA) {
     int desired_angle = LEAPMOTOR_ANGLE_CENTER - (int)GET_BYTES_LE(msg, 13, 2);  // STEER_ANGLE_REQ
     bool lka_active = GET_BIT(msg, 99U);                                         // LCC_STEERING_ACTIVE_COPY
@@ -187,6 +203,7 @@ static safety_config leapmotor_init(uint16_t param) {
   static const CanMsg LEAPMOTOR_TX_MSGS[] = {
     {LEAPMOTOR_ADAS_LKA, LEAPMOTOR_MAIN_BUS, 32, .check_relay = true},
     {LEAPMOTOR_POWERTRAIN_STATE, LEAPMOTOR_CAM_BUS, 32, .check_relay = false},
+    {LEAPMOTOR_VEHICLE_STATE, LEAPMOTOR_CAM_BUS, 16, .check_relay = false},
   };
 
   safety_config ret;
