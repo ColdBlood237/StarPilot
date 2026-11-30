@@ -32,6 +32,14 @@
 // pedal than LEAPMOTOR_TAP_MAX_PEDAL. The VCU never sees it. Must match CarControllerParams.RESUME_TAP_*.
 #define LEAPMOTOR_TAP_MAX_SPEED 500
 #define LEAPMOTOR_TAP_MAX_PEDAL 30U  // raw, 0.4 % per bit
+// While openpilot taps, the car's own VEHICLE_STATE is not forwarded to the camera: the camera keeps the first frame of
+// each counter value and drops the repeat, so a copy that arrived after the real frame of the same counter was ignored
+// (route 00000049 23:24:04, 50 of 50) and one that arrived first was taken (route 00000045 18:17:35). Held back for this
+// long after openpilot's last copy (openpilot sends it every 10 ms).
+#define LEAPMOTOR_TAP_FWD_BLOCK_US 30000U
+
+static bool leapmotor_tap_sent = false;
+static uint32_t leapmotor_tap_last_ts = 0U;
 
 static bool leapmotor_longitudinal = false;
 static int leapmotor_camera_accel[LEAPMOTOR_CAMERA_ACCEL_HISTORY];  // the camera's ADAS_LKA.ACC_ACCEL_REQ, raw
@@ -167,6 +175,11 @@ static bool leapmotor_tx_hook(const CANPacket_t *msg) {
     }
   }
 
+  if ((msg->addr == LEAPMOTOR_VEHICLE_STATE) && tx) {
+    leapmotor_tap_sent = true;
+    leapmotor_tap_last_ts = microsecond_timer_get();
+  }
+
   if (msg->addr == LEAPMOTOR_ADAS_LKA) {
     int desired_angle = LEAPMOTOR_ANGLE_CENTER - (int)GET_BYTES_LE(msg, 13, 2);  // STEER_ANGLE_REQ
     bool lka_active = GET_BIT(msg, 99U);                                         // LCC_STEERING_ACTIVE_COPY
@@ -196,9 +209,20 @@ static bool leapmotor_tx_hook(const CANPacket_t *msg) {
   return tx;
 }
 
+// the car's VEHICLE_STATE is held back from the camera while openpilot's tap is on (see LEAPMOTOR_TAP_FWD_BLOCK_US)
+static bool leapmotor_fwd_hook(int bus_num, int addr) {
+  bool block = false;
+  if ((bus_num == (int)LEAPMOTOR_MAIN_BUS) && (addr == (int)LEAPMOTOR_VEHICLE_STATE) && leapmotor_tap_sent) {
+    block = safety_get_ts_elapsed(microsecond_timer_get(), leapmotor_tap_last_ts) < LEAPMOTOR_TAP_FWD_BLOCK_US;
+  }
+  return block;
+}
+
 static safety_config leapmotor_init(uint16_t param) {
   leapmotor_longitudinal = GET_FLAG(param, LEAPMOTOR_FLAG_LONGITUDINAL_CONTROL);
   leapmotor_reset_camera_accel();
+  leapmotor_tap_sent = false;
+  leapmotor_tap_last_ts = 0U;
 
   static const CanMsg LEAPMOTOR_TX_MSGS[] = {
     {LEAPMOTOR_ADAS_LKA, LEAPMOTOR_MAIN_BUS, 32, .check_relay = true},
@@ -233,6 +257,7 @@ const safety_hooks leapmotor_hooks = {
   .init = leapmotor_init,
   .rx = leapmotor_rx_hook,
   .tx = leapmotor_tx_hook,
+  .fwd = leapmotor_fwd_hook,
   .get_counter = leapmotor_get_counter,
   .get_checksum = leapmotor_get_checksum,
   .compute_checksum = leapmotor_compute_checksum,

@@ -364,6 +364,22 @@ class TestLeapmotorLongitudinalSafety(TestLeapmotorSafety, common.LongitudinalAc
     self.assertTrue(self._rx(self._speed_msg(0)))
     self.assertFalse(self._tx(self._tap_msg(30)))
 
+  def test_resume_tap_holds_back_the_car_frame(self):
+    # while openpilot taps, the car's own VEHICLE_STATE does not reach the camera, for 30 ms after each copy
+    self.safety.set_controls_allowed(True)
+    self._set_speed(0)
+    self.safety.set_timer(1_000_000)
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, VEHICLE_STATE))
+    self.assertTrue(self._tx(self._tap_msg(30)))
+    for dt, fwd in ((0, -1), (29_999, -1), (30_000, 2), (100_000, 2)):
+      self.safety.set_timer(1_000_000 + dt)
+      self.assertEqual(fwd, self.safety.safety_fwd_hook(0, VEHICLE_STATE), dt)
+      self.assertEqual(2, self.safety.safety_fwd_hook(0, POWERTRAIN_STATE), dt)
+    # a copy the safety blocks does not hold anything back
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self._tx(self._tap_msg(30)))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, VEHICLE_STATE))
+
   def test_stock_brake_floor_ramp(self):
     # the camera starts braking hard: openpilot, a frame behind, still sent its own request when it saw -1.95
     self.safety.set_controls_allowed(True)
