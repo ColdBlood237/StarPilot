@@ -29,6 +29,7 @@ class CarState(CarStateBase):
     # the EPS's own effort as it shows up in the driver-torque reading, which lags it (see EPS_TORQUE_LAG)
     self.eps_torque_lagged = FirstOrderFilter(0., CarControllerParams.EPS_TORQUE_LAG, DT_CTRL)
     self.powertrain_state: dict | None = None
+    self.vehicle_state: dict | None = None
     self.dashboard_limit = LimitTracker()
     self.stalk_cancel = False
 
@@ -90,6 +91,9 @@ class CarState(CarStateBase):
     self.lka_received_seen = self.lka_received_seen or lka_received
     ret.steerFaultTemporary = self.lka_received_seen and not lka_received
 
+    # latest VCU frame, copied by the controller for the resume tap; None until received
+    self.vehicle_state = dict(cp.vl['VEHICLE_STATE']) if cp.ts_nanos['VEHICLE_STATE']['COUNTER'] > 0 else None
+
     # gear
     ret.gearShifter = GEARS.get(int(cp.vl['VEHICLE_STATE']['GEAR']), GearShifter.unknown)
 
@@ -116,7 +120,10 @@ class CarState(CarStateBase):
     ret.cruiseState.available = ret.cruiseState.enabled or int(cp_cam.vl['ADAS_LKA']['ACC_STATE']) in (2, 3)
     ret.cruiseState.speed = cp_cam.vl['ADAS_LKA']['ACC_SET_SPEED'] * CV.KPH_TO_MS
     ret.cruiseState.speedCluster = ret.cruiseState.speed
-    ret.cruiseState.standstill = ret.cruiseState.enabled and ret.standstill
+    # With openpilot longitudinal, openpilot pulls away by itself after a stop: when the camera holds the car and waits
+    # for the accelerator, the controller answers with a short accelerator press of its own (see
+    # CarControllerParams.CAMERA_HOLD_ACCEL). With the stock ACC, the hold is reported and the driver resumes.
+    ret.cruiseState.standstill = ret.cruiseState.enabled and ret.standstill and not self.CP.openpilotLongitudinalControl
     # the camera's forward collision warning, shown by openpilot too
     ret.stockFcw = bool(cp_cam.vl['ROAD_SIGNS']['FCW'])
     # the camera's posted speed limit, as the cluster shows it; offered to the speed limit controller as the dashboard
