@@ -18,6 +18,7 @@ class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
     self.steering_angle_last = 0.0
+    self.steering_timestamp = 0
     self.adas_lka: dict | None = None
     self.lka_received_seen = False
     self.driver_override_frames = 0
@@ -55,6 +56,7 @@ class CarState(CarStateBase):
 
     # steering: the EPS speed field has no sign, so take the sign from the angle change
     angle = cp.vl['EPS_STEERING']['STEER_ANGLE']
+    self.steering_timestamp = cp.ts_nanos['EPS_STEERING']['COUNTER']
     sign = 1.0 if angle > self.steering_angle_last else (-1.0 if angle < self.steering_angle_last else 0.0)
     ret.steeringAngleDeg = angle
     ret.steeringRateDeg = sign * cp.vl['EPS_STEERING']['STEER_SPEED_ABS']
