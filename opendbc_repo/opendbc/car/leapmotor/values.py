@@ -53,6 +53,14 @@ class CarControllerParams:
   # openpilot then did not steer for 0.8-1.7 s mid-turn (5 times), drifting wide. The command still starts from the
   # wheel's angle and is rate limited, and the LCC ramp builds up the torque.
   TAKE_BACK_MAX_ANGLE_ERROR = 45.
+
+  BLEND_ANGLE_DELAY_FRAMES = 10  # 100 ms of command history at 100 Hz
+  BLEND_MIN_ANGLE_ERROR = 2.  # deg
+  BLEND_MIN_DRIVER_TORQUE = 2.  # compensated driver torque
+  BLEND_MIN_SPEED = 10.  # km/h
+  BLEND_MIN_SAMPLES = 3  # consecutive 100 Hz samples
+  BLEND_MAX_EPS_AGE_NS = 25_000_000
+  BLEND_REDUCTION_STEPS = 2
   # The stock ramp depth follows lateral acceleration, which stays small in sharp turns at low speed: there the wheel
   # fell > 5 deg behind with the EPS near its torque ceiling (25d, 260). While the wheel is RAMP_BOOST_LAG behind the
   # command below RAMP_BOOST_MAX_SPEED, the ramp goes one step deeper per frame (deepest stock value 46 steps, about
