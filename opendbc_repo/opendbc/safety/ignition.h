@@ -39,6 +39,18 @@ void ignition_can_hook(const CANPacket_t *msg) {
 
   #endif
 
+  // Leapmotor B10: POWERTRAIN_STATE bits 36-37 are 1 in READY and 2 while awake before startup or after shutdown.
+  if (msg_matches(msg, 0xB7U, 0U, 32U)) {
+    static uint8_t prev_counter_leapmotor = 0xFFU;
+    uint8_t counter = msg->data[1] & 0xFU;
+
+    if ((prev_counter_leapmotor != 0xFFU) && (counter == ((prev_counter_leapmotor + 1U) % 16U))) {
+      ignition_can = ((msg->data[4] >> 4U) & 0x3U) == 1U;
+      ignition_can_cnt = 0U;
+    }
+    prev_counter_leapmotor = counter;
+  }
+
   // Rivian R1S/T GEN1 exception
   if (msg_matches(msg, 0x152U, 0U, 8U)) {
     // 0x152 overlaps with Subaru pre-global which has this bit as the high beam

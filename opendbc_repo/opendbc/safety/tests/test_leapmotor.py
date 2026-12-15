@@ -458,5 +458,34 @@ class TestLeapmotorLongitudinalSafety(TestLeapmotorSafety, common.LongitudinalAc
     self.assertTrue(self._rx(libsafety_py.make_CANPacket(0x142, 2, bytes(dat))))
     self.assertFalse(self._tx(self._accel_msg(-4.0)))
 
+
+class TestLeapmotorIgnition(common.SafetyTestBase):
+  SAFETY_MODEL = None
+
+  def _send_powertrain_state(self, state, counter, bus=0, length=32, addr=POWERTRAIN_STATE):
+    data = bytearray(length)
+    data[1] = 0xA0 | counter
+    data[4] = 0xCE | state << 4
+    self.safety.ignition_can_hook(libsafety_py.make_CANPacket(addr, bus, data))
+    return self.safety.get_ignition_can()
+
+  def test_wake_ready_shutdown(self):
+    self.assertFalse(self._send_powertrain_state(1, 14))  # No consecutive counter yet.
+    self.assertFalse(self._send_powertrain_state(2, 15))  # Body awake, drive system off.
+    self.assertTrue(self._send_powertrain_state(1, 0))
+    self.assertTrue(self._send_powertrain_state(2, 1, bus=2))
+    self.assertTrue(self._send_powertrain_state(2, 1, length=24))
+    self.assertTrue(self._send_powertrain_state(2, 1, addr=POWERTRAIN_STATE + 1))
+    self.assertFalse(self._send_powertrain_state(2, 1))  # Shutdown, still awake.
+    self.assertTrue(self._send_powertrain_state(1, 2))
+    self.assertFalse(self._send_powertrain_state(0, 3))
+    self.assertTrue(self._send_powertrain_state(1, 4))
+    self.assertFalse(self._send_powertrain_state(3, 5))
+    self.assertFalse(self._send_powertrain_state(1, 7))  # Skipped counter.
+    self.assertFalse(self._send_powertrain_state(1, 7))  # Repeated counter.
+    self.assertTrue(self._send_powertrain_state(1, 8))
+    self.assertFalse(self._send_powertrain_state(2, 9))
+
+
 if __name__ == "__main__":
   unittest.main()
