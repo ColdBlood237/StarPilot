@@ -43,6 +43,7 @@ class CarController(CarControllerBase):
     self.release_frames = 0  # frames of the current accelerator release shown to the camera, 0 when none
     self.release_seen_frames = 0
     self.release_tried = False  # once per hold
+    self.release_counter: int | None = None  # of the last POWERTRAIN_STATE copied for it
     self.override_lka: dict | None = None  # the camera's last frame before that release
     self.override_lka_frames = 0
 
@@ -130,26 +131,25 @@ class CarController(CarControllerBase):
   def accel_release(self, CC, CS) -> bool:
     """Whether to show the camera a released accelerator this frame (see CarControllerParams.ACCEL_HOLD_RESET_FRAMES).
 
-    Once per hold, while the driver overrides the engaged ACC (ACC_STATE 1). Ends 0.3 s later if the camera took it
-    (ACC_STATE 3), after 0.5 s if not, and at once if the driver brakes or lifts off, ACC drops, or the camera warns or
-    brakes hard.
+    Once per hold, while the driver overrides the engaged ACC (ACC_STATE 1). Ends as soon as the camera took over
+    (ACC_STATE 3), after ACCEL_RELEASE_MAX_FRAMES if it did not, and at once if the driver brakes or lifts off, ACC
+    drops, or the camera warns or brakes hard. One that the camera did not take is the last of the drive.
     """
     params = CarControllerParams
     camera = CS.adas_lka
     acc_state = int(camera["ACC_STATE"]) if camera is not None else 0
     ok = (self.CP.openpilotLongitudinalControl and CC.enabled and not CC.cruiseControl.cancel and CS.out.cruiseState.enabled and
           CS.out.gasPressed and not CS.out.brakePressed and not CS.out.stockFcw and CS.vehicle_state is not None and
+          CS.powertrain_state is not None and
           CS.out.gearShifter == structs.CarState.GearShifter.drive and CS.out.vEgoRaw > params.ACCEL_RELEASE_MIN_SPEED and
           camera is not None and float(camera["ACC_ACCEL_REQ"]) > params.STOCK_BRAKE_PASSTHROUGH)
 
     if self.release_frames > 0:
       self.release_seen_frames += acc_state == 3
-      seen = self.release_seen_frames >= params.ACCEL_RELEASE_SEEN_FRAMES
-      if (not ok or acc_state not in (1, 3) or self.release_frames >= params.ACCEL_RELEASE_MAX_FRAMES or
-          (seen and self.release_frames >= params.ACCEL_RELEASE_MIN_FRAMES)):
-        if seen and self.release_frames >= params.ACCEL_RELEASE_MIN_FRAMES:
-          CS.accel_hold_frames = 0
-          CS.accel_release_shown = True
+      ignored = acc_state not in (1, 3) or self.release_frames >= params.ACCEL_RELEASE_MAX_FRAMES
+      if not ok or ignored or self.release_seen_frames >= params.ACCEL_RELEASE_SEEN_FRAMES:
+        if ignored and self.release_seen_frames < params.ACCEL_RELEASE_SEEN_FRAMES:
+          CS.accel_release_works = False
         self.release_frames = 0
         return False
       self.release_frames += 1
@@ -161,6 +161,8 @@ class CarController(CarControllerBase):
       self.release_tried = True
       self.release_frames = 1
       self.release_seen_frames = 0
+      self.release_counter = None
+      CS.accel_release_shown = True
       self.override_lka = dict(camera)
       self.override_lka_frames = 0
       return True
@@ -175,7 +177,7 @@ class CarController(CarControllerBase):
       return camera
     self.override_lka_frames += 1
     waiting = self.release_frames > 0 or int(camera["ACC_STATE"]) == 3
-    if (not waiting or self.override_lka_frames > 2 * CarControllerParams.ACCEL_RELEASE_MAX_FRAMES // CarControllerParams.STEER_STEP or
+    if (not waiting or self.override_lka_frames > CarControllerParams.ACCEL_RELEASE_HIDE_FRAMES or
         int(camera["ACC_STATE"]) not in (1, 3) or float(camera["ACC_ACCEL_REQ"]) <= CarControllerParams.STOCK_BRAKE_PASSTHROUGH or
         not CS.out.gasPressed or CS.out.brakePressed or not CS.out.cruiseState.enabled):
       self.override_lka = None
@@ -236,6 +238,10 @@ class CarController(CarControllerBase):
       can_sends.append(leapmotorcan.create_accel_tap(self.packer, CS.vehicle_state, CarControllerParams.RESUME_TAP_PEDAL))
     elif release_accel:
       can_sends.append(leapmotorcan.create_accel_release(self.packer, CS.vehicle_state))
+      # POWERTRAIN_STATE is 50 Hz: one copy for each frame received, so its counter runs on
+      if int(CS.powertrain_state["COUNTER"]) != self.release_counter:
+        self.release_counter = int(CS.powertrain_state["COUNTER"])
+        can_sends.append(leapmotorcan.create_override_release(self.packer, CS.powertrain_state))
 
     self.lat_active_last = lat_active
     new_actuators = actuators.as_builder()

@@ -102,17 +102,20 @@ class CarControllerParams:
   RESUME_TAP_MAX_SPEED = 0.5  # m/s; must match LEAPMOTOR_TAP_MAX_SPEED in opendbc/safety/modes/leapmotor.h
   RESUME_TAP_MIN_ACCEL = 0.1  # m/s^2, openpilot's request that counts as wanting to go
 
-  # Accelerator hold (device build). The stock ACC cancels itself 60 s after the accelerator goes down, if it is never
-  # released: 60.0-60.5 s on 5 of 5 such cancels, counted from the press even when ACC was engaged later. The camera drops
-  # first, the VCU 30 ms later (route 00000071), so openpilot shows the camera a short release (create_accel_release)
-  # before that. If the camera does not take it, the driver is asked to lift off instead.
+  # Accelerator hold (device build). The stock ACC cancels itself 60 s after the camera yields to the accelerator
+  # (ACC_STATE 3 to 1; 59.97-60.03 s on route 00000079), and a camera that takes over again in between starts over. If
+  # ACC was engaged with the accelerator already down, the hold before that counts too (route 00000071).
+  # The camera takes over when the pedal is released (raw 7 or less) and the VCU's override flag, bit 29 of
+  # POWERTRAIN_STATE, is off: it was off at all 147 logged takeovers, and on when the camera ignored a released pedal on
+  # its own (3 of 3). So openpilot shows the camera both (create_accel_release, create_override_release), until the
+  # camera takes over. On route 00000079 20:09 the camera asked for -1.5 m/s^2 under such a half release and cancelled
+  # 0.37 s into it, so this one ends well before that.
   ACCEL_HOLD_RESET_FRAMES = 5000  # 50 s at 100 Hz
-  ACCEL_HOLD_NOTICE_FRAMES = (5200, 6100)  # ask the driver from 52 s; the stock ACC cancels at 60 s
-  ACCEL_HOLD_CANCEL_FRAMES = (5900, 6200)  # an ACC cancel here means the reset did not help
-  ACCEL_HOLD_RELEASE_FRAMES = 30  # a real release of 0.3 s restarted the 60 s (route 00000069)
-  ACCEL_RELEASE_MIN_FRAMES = 30  # show the release for at least 0.3 s
-  ACCEL_RELEASE_MAX_FRAMES = 50  # and at most 0.5 s; the panda allows 0.6 s every 40 s
-  ACCEL_RELEASE_SEEN_FRAMES = 5  # frames of ACC_STATE 3 that show the camera took it
+  ACCEL_HOLD_NOTICE_FRAMES = 5050  # from here on the reset did not help: ask the driver to lift off
+  ACCEL_HOLD_RELEASE_FRAMES = 30  # without ACC, a release this long starts the hold over
+  ACCEL_RELEASE_MAX_FRAMES = 20  # 0.2 s at most (the camera takes 20-32 ms); the panda allows 0.3 s every 40 s
+  ACCEL_RELEASE_SEEN_FRAMES = 4  # two camera frames of ACC_STATE 3 show the camera took over
+  ACCEL_RELEASE_HIDE_FRAMES = 50  # 50 Hz frames (1 s) at most during which the VCU does not see that takeover
   ACCEL_RELEASE_MIN_SPEED = 1.  # m/s; above LEAPMOTOR_TAP_MAX_SPEED in opendbc/safety/modes/leapmotor.h
 
 

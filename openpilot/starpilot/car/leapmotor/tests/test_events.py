@@ -53,6 +53,17 @@ def test_driver_cancels_stay_quiet():
   assert drop(ev, state(False, False)).contains(ET.IMMEDIATE_DISABLE)
 
 
+def test_cancel_under_the_accelerator_is_always_announced():
+  # route 00000079 20:09: cruise dropped to ready, not unavailable, with the accelerator held
+  cs = state(False, True)
+  cs.gasPressed = True
+  assert drop(car_events(), cs).contains(ET.IMMEDIATE_DISABLE)
+  # but not the driver's own push
+  ev = car_events()
+  ev.update(state(True, True, cancel=True), state(True, True), None)
+  assert not drop(ev, cs).contains(ET.IMMEDIATE_DISABLE)
+
+
 def test_lift_off_notice():
   # carstate asks for it while the stock ACC is about to cancel: a warning, not a disengagement or a low speed alert
   cs = state(True, True)

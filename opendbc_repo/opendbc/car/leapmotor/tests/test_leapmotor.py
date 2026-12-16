@@ -200,6 +200,8 @@ class TestLeapmotorCan(unittest.TestCase):
     CS = CarState(CP)
     msg = DBC("leapmotor_b10").addr_to_msg[0xB6]
     CS.vehicle_state = {n: s.get_raw_value(bytes.fromhex(REAL_VEHICLE_STATE[0])) * s.factor + s.offset for n, s in msg.sigs.items()}
+    msg = DBC("leapmotor_b10").addr_to_msg[0xB7]
+    CS.powertrain_state = {n: s.get_raw_value(bytes.fromhex(REAL_POWERTRAIN_STATE[0])) * s.factor + s.offset for n, s in msg.sigs.items()}
     controller = CarController(DBC_NAMES, CP)
     CC = SimpleNamespace(enabled=True, cruiseControl=SimpleNamespace(cancel=False))
 
@@ -215,31 +217,64 @@ class TestLeapmotorCan(unittest.TestCase):
 
   def test_accel_release_restarts_the_hold(self):
     P = CarControllerParams
-    CS, controller, _, step = self._hold_setup()
+    CS, _, _, step = self._hold_setup()
     for _ in range(P.ACCEL_HOLD_RESET_FRAMES - 1):
       self.assertFalse(step()[0])
-    # at 50 s: shown as released; the camera answers 0.1 s later and may ask for braking, which the VCU never sees
-    out = [step(acc=1 if i < 10 else 3, accel_req=1.0 if i < 10 else -1.5) for i in range(60)]
-    self.assertEqual([o[0] for o in out], [True] * P.ACCEL_RELEASE_MIN_FRAMES + [False] * (60 - P.ACCEL_RELEASE_MIN_FRAMES))
-    self.assertTrue(all(o[1]["ACC_STATE"] == 1 and o[1]["ACC_ACCEL_REQ"] == 1.0 for o in out[:45]))
+    # at 50 s: shown as released; the camera takes over 30 ms later and may ask for braking, which the VCU never sees
+    out = [step(acc=1 if i < 3 else 3, accel_req=1.0 if i < 3 else -1.5) for i in range(20)]
+    shown = 3 + P.ACCEL_RELEASE_SEEN_FRAMES - 1
+    self.assertEqual([o[0] for o in out], [True] * shown + [False] * (20 - shown))
+    self.assertTrue(all(o[1]["ACC_STATE"] == 1 and o[1]["ACC_ACCEL_REQ"] == 1.0 for o in out))
     # the camera sees the pedal again: its live frame is back, and the next 50 s start over
     self.assertEqual(step(acc=1, accel_req=0.4)[1]["ACC_ACCEL_REQ"], 0.4)
-    self.assertLess(CS.accel_hold_frames, 100)
-    steps = [step() for _ in range(P.ACCEL_HOLD_RESET_FRAMES - 200)]
+    self.assertEqual(CS.accel_hold_frames, 1)
+    self.assertTrue(CS.accel_release_works)
+    steps = [step() for _ in range(P.ACCEL_HOLD_RESET_FRAMES - 2)]
     self.assertFalse(any(s[0] or s[2] for s in steps))
-    self.assertTrue(any(step()[0] for _ in range(200)))
+    self.assertTrue(step()[0])
 
   def test_accel_release_ignored_by_the_camera(self):
-    # the camera keeps ACC_STATE 1: one try of 0.5 s, then the driver is asked to lift off from 52 s
+    # the camera keeps ACC_STATE 1: one try of 0.2 s, then the driver is asked to lift off until they do
     P = CarControllerParams
-    _, _, _, step = self._hold_setup()
-    out = [step() for _ in range(P.ACCEL_HOLD_NOTICE_FRAMES[1] + 100)]
+    CS, _, _, step = self._hold_setup()
+    out = [step() for _ in range(6000)]
     self.assertEqual(sum(o[0] for o in out), P.ACCEL_RELEASE_MAX_FRAMES)
-    self.assertEqual([i + 1 for i, o in enumerate(out) if o[2]], list(range(*P.ACCEL_HOLD_NOTICE_FRAMES)))
-    # lifting off for 0.3 s ends it and allows the next try
-    for _ in range(P.ACCEL_HOLD_RELEASE_FRAMES):
-      self.assertFalse(step(gas=False, acc=3)[2])
-    self.assertTrue(any(step()[0] for _ in range(P.ACCEL_HOLD_RESET_FRAMES + 5)))
+    self.assertEqual([i + 1 for i, o in enumerate(out) if o[2]], list(range(P.ACCEL_HOLD_NOTICE_FRAMES, 6001)))
+    self.assertFalse(step(gas=False, acc=3)[2])
+    # no second try in the same drive, only the notice
+    self.assertFalse(CS.accel_release_works)
+    out = [step() for _ in range(6000)]
+    self.assertFalse(any(o[0] for o in out))
+    self.assertEqual(out[P.ACCEL_HOLD_NOTICE_FRAMES - 2][2], False)
+    self.assertTrue(all(o[2] for o in out[P.ACCEL_HOLD_NOTICE_FRAMES - 1:]))
+
+  def test_accel_hold_counts_from_the_camera_yielding(self):
+    CS, _, _, step = self._hold_setup()
+    # ACC engaged with the accelerator already down: the hold before counts
+    for _ in range(1000):
+      step(cruise=False, acc=2)
+    step()
+    self.assertEqual(CS.accel_hold_frames, 1001)
+    # a light pedal that lets the camera take over starts over, a lifted one that does not (its flag still on) doesn't
+    step(acc=3)
+    self.assertEqual(CS.accel_hold_frames, 0)
+    for _ in range(100):
+      step()
+    for _ in range(40):
+      step(gas=False)
+    self.assertEqual(CS.accel_hold_frames, 140)
+
+  def test_override_release_copy(self):
+    # both copies go out together, one POWERTRAIN_STATE per frame received, with nothing but the flag cleared
+    base = int.from_bytes(bytes.fromhex(REAL_POWERTRAIN_STATE[0]), "little") | 1 << 29
+    msg = DBC("leapmotor_b10").addr_to_msg[0xB7]
+    state = {n: s.get_raw_value(base.to_bytes(32, "little")) * s.factor + s.offset for n, s in msg.sigs.items()}
+    addr, dat, bus = leapmotorcan.create_override_release(CANPacker("leapmotor_b10"), state)
+    self.assertEqual((addr, bus), (0xB7, 2))
+    self.assertEqual(dat[0], leapmotorcan.leapmotor_checksum(addr, None, bytearray(dat)))
+    diff = int.from_bytes(dat, "little") ^ base
+    self.assertEqual(diff >> 12, 1 << 17)  # bit 29 only
+    self.assertEqual(dat[1] & 0xF, (int(state["COUNTER"]) + 1) % 16)
 
   def test_accel_release_stops_at_once(self):
     P = CarControllerParams
@@ -263,17 +298,17 @@ class TestLeapmotorCan(unittest.TestCase):
   def test_accel_release_gives_up_when_the_car_cancels_anyway(self):
     P = CarControllerParams
     CS, _, _, step = self._hold_setup()
-    for _ in range(P.ACCEL_HOLD_RESET_FRAMES + 10):
+    for _ in range(P.ACCEL_HOLD_RESET_FRAMES):
       step()
-    for _ in range(30):
+    for _ in range(10):
       step(acc=3)
-    self.assertTrue(CS.accel_release_shown)
-    while CS.accel_press_frames < 6000:
+    self.assertTrue(CS.accel_release_works)
+    for _ in range(1000):
       step()
     step(cruise=False, acc=2)
     self.assertFalse(CS.accel_release_works)
     for _ in range(P.ACCEL_HOLD_RELEASE_FRAMES):
-      step(gas=False)
+      step(gas=False, cruise=False, acc=2)
     out = [step() for _ in range(5500)]
     self.assertFalse(any(o[0] for o in out))
     self.assertTrue(any(o[2] for o in out))

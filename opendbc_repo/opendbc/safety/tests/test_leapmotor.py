@@ -404,13 +404,13 @@ class TestLeapmotorLongitudinalSafety(TestLeapmotorSafety, common.LongitudinalAc
     self.assertFalse(self._tx(self._tap_msg(0)))
 
   def test_accel_release_time_limits(self):
-    # 0.6 s at most, then not again until 40 s after the start of the last one
+    # 0.3 s at most, then not again until 40 s after the start of the last one
     t0 = 5_000_000
     self._set_speed(20)
     self._hold_gas()
     self.safety.set_controls_allowed(True)
-    for dt, ok in ((0, True), (10_000, True), (599_999, True), (600_000, False), (39_999_999, False), (40_000_000, True),
-                   (40_599_999, True), (40_600_000, False)):
+    for dt, ok in ((0, True), (10_000, True), (299_999, True), (300_000, False), (39_999_999, False), (40_000_000, True),
+                   (40_299_999, True), (40_300_000, False)):
       self.safety.set_timer(t0 + dt)
       self.assertEqual(ok, self._tx(self._tap_msg(0)), dt)
     # a blocked copy does not start a window, and a new drive starts clean
@@ -423,6 +423,76 @@ class TestLeapmotorLongitudinalSafety(TestLeapmotorSafety, common.LongitudinalAc
     self.safety.set_timer(t0 + 1_000_000)
     self.assertTrue(self._tx(self._tap_msg(0)))
     self.assertEqual(-1, self.safety.safety_fwd_hook(0, VEHICLE_STATE))  # the car's own frame is held back
+
+  def _powertrain(self, bus, flip=(), counter=0):
+    v = int.from_bytes(bytes.fromhex(REAL_FRAMES[POWERTRAIN_STATE][0]), "little")
+    v |= 1 << 30 | 1 << 29  # ASSIST_ENGAGED, the override flag
+    for bit in flip:
+      v ^= 1 << bit
+    dat = bytearray(v.to_bytes(32, "little"))
+    dat[1] = (dat[1] & 0xF0) | counter
+    dat[0] = leapmotorcan.leapmotor_checksum(POWERTRAIN_STATE, None, dat)
+    return libsafety_py.make_CANPacket(POWERTRAIN_STATE, bus, bytes(dat))
+
+  def _release_ready(self, speed=20, gas=True, engaged=True):
+    self.setUp()
+    self._set_speed(speed)
+    self._hold_gas(gas)
+    for c in range(5):
+      self.assertTrue(self._rx(self._powertrain(0, () if engaged else (30,), c)))
+    self.safety.set_controls_allowed(True)
+
+  def test_override_release(self):
+    self._release_ready()
+    self.assertTrue(self._tx(self._powertrain(2, (29,), 5)))
+    # any other changed bit is blocked, and so is leaving the flag on
+    self.assertFalse(self._tx(self._powertrain(2, (), 5)))
+    for bit in range(12, 256):
+      if bit != 29:
+        self.assertFalse(self._tx(self._powertrain(2, (29, bit), 5)), bit)
+    # only with controls allowed, moving, the driver on the accelerator and ACC engaged
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self._tx(self._powertrain(2, (29,), 5)))
+    self._release_ready(speed=0)
+    self.assertFalse(self._tx(self._powertrain(2, (29,), 5)))
+    self._release_ready(gas=False)
+    self.assertFalse(self._tx(self._powertrain(2, (29,), 5)))
+    self._release_ready(engaged=False)
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._tx(self._powertrain(2, (29, 30), 5)))
+    self._release_ready()
+    self.assertTrue(self._rx(self.packer.make_can_msg_safety("VEHICLE_STATE", 0, {"ACCEL_PEDAL": 20, "BRAKE_PRESSED": 1})))
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._tx(self._powertrain(2, (29,), 5)))
+
+  def test_override_release_history(self):
+    # the last 4 frames of the car count, not older ones
+    self._release_ready()
+    for n in range(4):
+      self.assertTrue(self._tx(self._powertrain(2, (29,), 5)), n)
+      self.assertTrue(self._rx(self._powertrain(0, (136,), (5 + n) % 16)))
+    self.assertFalse(self._tx(self._powertrain(2, (29,), 5)))
+    self.assertTrue(self._tx(self._powertrain(2, (29, 136), 5)))
+
+  def test_override_release_window_and_forwarding(self):
+    # one window for both copies; the car's own frame is held back for 25 ms after each copy, and not after a cancel
+    self._release_ready()
+    t0 = 5_000_000
+    self.safety.set_timer(t0)
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, POWERTRAIN_STATE))
+    self.assertTrue(self._tx(self._tap_msg(0)))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, POWERTRAIN_STATE))
+    self.safety.set_timer(t0 + 299_999)
+    self.assertTrue(self._tx(self._powertrain(2, (29,), 5)))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(0, POWERTRAIN_STATE))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, POWERTRAIN_STATE))
+    self.safety.set_timer(t0 + 299_999 + 25_000)
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, POWERTRAIN_STATE))
+    self.assertFalse(self._tx(self._powertrain(2, (29,), 5)))
+    self.assertFalse(self._tx(self._tap_msg(0)))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, POWERTRAIN_STATE))
+    self.assertTrue(self._tx(self.packer.make_can_msg_safety("POWERTRAIN_STATE", 2, {"STALK_PUSH": 3})))
+    self.assertEqual(2, self.safety.safety_fwd_hook(0, POWERTRAIN_STATE))
 
   def test_resume_tap_speed_boundary(self):
     # 0.500 m/s is a standstill for the tap, 0.501 m/s is not (vehicle_speed in mm/s: 1.80 km/h on every wheel is 500,

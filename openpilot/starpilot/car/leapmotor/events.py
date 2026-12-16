@@ -2,7 +2,8 @@
 
 The B10's camera drops its ACC on its own, for example when the front passenger
 unbuckles (route 00000018, 2026-11-18): ACC_STATE goes to 1 (not ready), so
-cruise is off and unavailable in the same frame. openpilot then only saw
+cruise is off and unavailable in the same frame. With the accelerator held it can
+go to 2 (ready) instead (route 00000079 20:09, 2026-12-16). openpilot then only saw
 pcmDisable and wrongCarMode, user disables with a soft chime and no message.
 The driver's own cancels (brake, the stalk pushed up) also make ACC_STATE 1,
 so they are excluded; anything else is announced as a takeover.
@@ -39,7 +40,7 @@ class CarCancel:
       self.frames_since_cancel_push = 0
     else:
       self.frames_since_cancel_push += 1
-    return bool(cs_prev.cruiseState.enabled and not cs.cruiseState.enabled and not cs.cruiseState.available and
+    return bool(cs_prev.cruiseState.enabled and not cs.cruiseState.enabled and (not cs.cruiseState.available or cs.gasPressed) and
                 not cs.brakePressed and not cs_prev.brakePressed and
                 self.frames_since_cancel_push > CANCEL_PUSH_WINDOW_FRAMES)
 

@@ -31,12 +31,11 @@ class CarState(CarStateBase):
     self.eps_torque_lagged = FirstOrderFilter(0., CarControllerParams.EPS_TORQUE_LAG, DT_CTRL)
     self.powertrain_state: dict | None = None
     self.vehicle_state: dict | None = None
-    # how long the accelerator has been held: since the press, and since the camera last saw it released
-    self.accel_press_frames = 0
+    # how long the camera has been yielding to the accelerator (see CarControllerParams.ACCEL_HOLD_RESET_FRAMES)
     self.accel_hold_frames = 0
     self.accel_released_frames = 0
-    self.accel_release_shown = False  # the controller reset the camera's timer during this press
-    self.accel_release_works = True
+    self.accel_release_shown = False  # the controller showed the camera a release during this press
+    self.accel_release_works = True  # False for the rest of the drive after one that did not help
     self.frames_since_stalk_cancel = 1000
     self.cruise_enabled_last = False
     self.dashboard_limit = LimitTracker()
@@ -48,20 +47,20 @@ class CarState(CarStateBase):
     params = CarControllerParams
     self.frames_since_stalk_cancel = 0 if self.stalk_cancel else self.frames_since_stalk_cancel + 1
     if (self.cruise_enabled_last and not cruise and gas and not brake and self.accel_release_shown and
-        self.frames_since_stalk_cancel > 50 and
-        params.ACCEL_HOLD_CANCEL_FRAMES[0] <= self.accel_press_frames <= params.ACCEL_HOLD_CANCEL_FRAMES[1]):
-      self.accel_release_works = False  # it cancelled anyway: only ask the driver for the rest of the drive
+        self.frames_since_stalk_cancel > 50):
+      self.accel_release_works = False  # the car cancelled after it: only ask the driver for the rest of the drive
     self.cruise_enabled_last = cruise
 
     self.accel_released_frames = 0 if gas else self.accel_released_frames + 1
-    if self.accel_released_frames >= params.ACCEL_HOLD_RELEASE_FRAMES:
-      self.accel_press_frames = self.accel_hold_frames = 0
+    released = self.accel_released_frames >= params.ACCEL_HOLD_RELEASE_FRAMES
+    if released:
       self.accel_release_shown = False
-    elif gas or self.accel_press_frames > 0:
-      self.accel_press_frames += 1
+    # with ACC engaged only the camera taking over starts it over, whatever the pedal does
+    if (cruise and acc_state == 3) or (not cruise and released):
+      self.accel_hold_frames = 0
+    elif gas or self.accel_hold_frames > 0:
       self.accel_hold_frames += 1
-    start, end = params.ACCEL_HOLD_NOTICE_FRAMES
-    return cruise and gas and acc_state == 1 and start <= self.accel_hold_frames < end
+    return cruise and gas and acc_state == 1 and self.accel_hold_frames >= params.ACCEL_HOLD_NOTICE_FRAMES
 
   def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]

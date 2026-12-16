@@ -8,7 +8,7 @@
 
 #define LEAPMOTOR_ADAS_LKA          0x83U   // TX from openpilot (stock: front camera), steering angle request
 #define LEAPMOTOR_VEHICLE_STATE     0xB6U   // RX from VCU, accelerator pedal, brake pressed, gear; TX to camera: resume tap
-#define LEAPMOTOR_POWERTRAIN_STATE  0xB7U   // RX from VCU, stock ACC/LCC engaged; TX to camera: stalk-up cancel only
+#define LEAPMOTOR_POWERTRAIN_STATE  0xB7U   // RX from VCU, stock ACC/LCC engaged; TX to camera: stalk-up cancel, override release
 #define LEAPMOTOR_WHEEL_SPEEDS      0x184U  // RX from ESC, wheel speeds
 #define LEAPMOTOR_EPS_STEERING      0x18DU  // RX from EPS, steering angle
 
@@ -45,8 +45,15 @@
 #define LEAPMOTOR_TAP_FWD_BLOCK_US 30000U
 // Accelerator release (device build): the stock ACC cancels itself after 60 s of a held accelerator. While the driver
 // really presses it and the car moves, openpilot may show the camera the pedal released (exactly 0), with longitudinal
-// control, controls allowed and the brake released: for 0.6 s at most, every 40 s at most. The VCU never sees it.
-#define LEAPMOTOR_RELEASE_MAX_US 600000U
+// control, controls allowed and the brake released: for 0.3 s at most, every 40 s at most. The VCU never sees it.
+// The camera also wants the VCU's override flag off (POWERTRAIN_STATE bit 29). Under the same conditions and in the same
+// window, openpilot may send it a copy of a recent POWERTRAIN_STATE in which only that flag is cleared (the counter and
+// checksum are its own). The car's own frame is held back for less than the 2 x 20 ms to the next but one.
+#define LEAPMOTOR_RELEASE_MAX_US 300000U
+#define LEAPMOTOR_OVERRIDE_FLAG 0x20U  // in byte 3
+#define LEAPMOTOR_OVERRIDE_FWD_BLOCK_US 25000U
+#define LEAPMOTOR_POWERTRAIN_LEN 32U
+#define LEAPMOTOR_POWERTRAIN_HISTORY 4U  // 80 ms at 50 Hz: openpilot's latest can be older than the panda's
 #define LEAPMOTOR_RELEASE_PERIOD_US 40000000U
 
 static bool leapmotor_longitudinal = false;
@@ -56,6 +63,50 @@ static bool leapmotor_tap_sent = false;
 static uint32_t leapmotor_tap_last_ts = 0U;
 static bool leapmotor_release_started = false;
 static uint32_t leapmotor_release_start_ts = 0U;
+static bool leapmotor_override_sent = false;
+static uint32_t leapmotor_override_last_ts = 0U;
+static uint8_t leapmotor_powertrain[LEAPMOTOR_POWERTRAIN_HISTORY][LEAPMOTOR_POWERTRAIN_LEN];  // the car's recent frames
+static uint8_t leapmotor_powertrain_idx = 0U;
+
+static void leapmotor_reset_powertrain(void) {
+  for (uint8_t i = 0U; i < LEAPMOTOR_POWERTRAIN_HISTORY; i++) {
+    for (uint8_t j = 0U; j < LEAPMOTOR_POWERTRAIN_LEN; j++) {
+      leapmotor_powertrain[i][j] = 0U;
+    }
+  }
+  leapmotor_powertrain_idx = 0U;
+}
+
+// is this one of the car's recent POWERTRAIN_STATE frames with ACC engaged, with the override flag cleared and nothing
+// else changed but the checksum (byte 0) and the counter (low half of byte 1)?
+static bool leapmotor_is_override_release(const CANPacket_t *msg) {
+  bool found = false;
+  for (uint8_t i = 0U; i < LEAPMOTOR_POWERTRAIN_HISTORY; i++) {
+    bool same = ((msg->data[1] ^ leapmotor_powertrain[i][1]) & 0xF0U) == 0U;
+    for (uint8_t j = 2U; j < LEAPMOTOR_POWERTRAIN_LEN; j++) {
+      uint8_t expected = leapmotor_powertrain[i][j];
+      if (j == 3U) {
+        expected &= (uint8_t)(~LEAPMOTOR_OVERRIDE_FLAG);
+      }
+      same = same && (msg->data[j] == expected);
+    }
+    found = found || same;
+  }
+  return found && GET_BIT(msg, 30U);  // ASSIST_ENGAGED
+}
+
+// the release window, shared by both copies: opened by the first one allowed
+static bool leapmotor_release_window(bool allowed) {
+  uint32_t now = microsecond_timer_get();
+  uint32_t elapsed = safety_get_ts_elapsed(now, leapmotor_release_start_ts);
+  bool new_window = !leapmotor_release_started || (elapsed >= LEAPMOTOR_RELEASE_PERIOD_US);
+  bool ok = allowed && (new_window || (elapsed < LEAPMOTOR_RELEASE_MAX_US));
+  if (ok && new_window) {
+    leapmotor_release_started = true;
+    leapmotor_release_start_ts = now;
+  }
+  return ok;
+}
 
 static void leapmotor_reset_camera_accel(void) {
   for (uint8_t i = 0U; i < LEAPMOTOR_CAMERA_ACCEL_HISTORY; i++) {
@@ -143,6 +194,13 @@ static void leapmotor_rx_hook(const CANPacket_t *msg) {
 
     if (msg->addr == LEAPMOTOR_POWERTRAIN_STATE) {
       pcm_cruise_check(GET_BIT(msg, 30U));        // ASSIST_ENGAGED
+      for (uint8_t i = 0U; i < LEAPMOTOR_POWERTRAIN_LEN; i++) {
+        leapmotor_powertrain[leapmotor_powertrain_idx][i] = msg->data[i];
+      }
+      leapmotor_powertrain_idx++;
+      if (leapmotor_powertrain_idx >= LEAPMOTOR_POWERTRAIN_HISTORY) {
+        leapmotor_powertrain_idx = 0U;
+      }
     }
   }
 
@@ -173,10 +231,17 @@ static bool leapmotor_tx_hook(const CANPacket_t *msg) {
 
   bool tx = true;
 
-  // Only a cancel may be sent to the camera: STALK_PUSH (bits 40-41) must be 3, stalk pushed up
+  // To the camera only a cancel, STALK_PUSH (bits 40-41) 3, stalk pushed up, or the override release described at
+  // LEAPMOTOR_RELEASE_MAX_US
   if (msg->addr == LEAPMOTOR_POWERTRAIN_STATE) {
     if (((msg->data[5]) & 0x3U) != 3U) {
-      tx = false;
+      bool moving = vehicle_speed.max > LEAPMOTOR_TAP_MAX_SPEED;
+      tx = leapmotor_release_window(leapmotor_longitudinal && controls_allowed && moving && gas_pressed && !brake_pressed &&
+                                    leapmotor_is_override_release(msg));
+      if (tx) {
+        leapmotor_override_sent = true;
+        leapmotor_override_last_ts = microsecond_timer_get();
+      }
     }
   }
 
@@ -190,13 +255,7 @@ static bool leapmotor_tx_hook(const CANPacket_t *msg) {
       tx = tx && pedal_ok;
     } else {
       // the accelerator release, only as described at LEAPMOTOR_RELEASE_MAX_US
-      uint32_t elapsed = safety_get_ts_elapsed(microsecond_timer_get(), leapmotor_release_start_ts);
-      bool new_window = !leapmotor_release_started || (elapsed >= LEAPMOTOR_RELEASE_PERIOD_US);
-      tx = tx && gas_pressed && (msg->data[11] == 0U) && (new_window || (elapsed < LEAPMOTOR_RELEASE_MAX_US));
-      if (tx && new_window) {
-        leapmotor_release_started = true;
-        leapmotor_release_start_ts = microsecond_timer_get();
-      }
+      tx = leapmotor_release_window(tx && gas_pressed && (msg->data[11] == 0U));
     }
     if (tx) {
       leapmotor_tap_sent = true;
@@ -240,11 +299,15 @@ static bool leapmotor_tx_hook(const CANPacket_t *msg) {
   return tx;
 }
 
-// the car's VEHICLE_STATE is held back from the camera while openpilot taps (see LEAPMOTOR_TAP_FWD_BLOCK_US)
+// the car's VEHICLE_STATE is held back from the camera while openpilot taps (see LEAPMOTOR_TAP_FWD_BLOCK_US), and its
+// POWERTRAIN_STATE during the override release
 static bool leapmotor_fwd_hook(int bus_num, int addr) {
   bool block = false;
   if ((bus_num == (int)LEAPMOTOR_MAIN_BUS) && (addr == (int)LEAPMOTOR_VEHICLE_STATE) && leapmotor_tap_sent) {
     block = safety_get_ts_elapsed(microsecond_timer_get(), leapmotor_tap_last_ts) < LEAPMOTOR_TAP_FWD_BLOCK_US;
+  }
+  if ((bus_num == (int)LEAPMOTOR_MAIN_BUS) && (addr == (int)LEAPMOTOR_POWERTRAIN_STATE) && leapmotor_override_sent) {
+    block = safety_get_ts_elapsed(microsecond_timer_get(), leapmotor_override_last_ts) < LEAPMOTOR_OVERRIDE_FWD_BLOCK_US;
   }
   return block;
 }
@@ -256,6 +319,9 @@ static safety_config leapmotor_init(uint16_t param) {
   leapmotor_tap_last_ts = 0U;
   leapmotor_release_started = false;
   leapmotor_release_start_ts = 0U;
+  leapmotor_override_sent = false;
+  leapmotor_override_last_ts = 0U;
+  leapmotor_reset_powertrain();
 
   static const CanMsg LEAPMOTOR_TX_MSGS[] = {
     {LEAPMOTOR_ADAS_LKA, LEAPMOTOR_MAIN_BUS, 32, .check_relay = true},
