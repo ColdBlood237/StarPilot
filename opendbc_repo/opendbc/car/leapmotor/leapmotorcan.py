@@ -158,3 +158,9 @@ def create_accel_tap(packer, vehicle_state: dict, pedal: float):
   values["ACCEL_PEDAL"] = pedal
   values["COUNTER"] = (int(vehicle_state["COUNTER"]) + 1) % 16
   return packer.make_can_msg("VEHICLE_STATE", 2, values)
+
+
+def create_accel_release(packer, vehicle_state: dict):
+  """The same copy with the accelerator released, shown to the camera while the driver holds it, to restart its 60 s
+  accelerator timer (see CarControllerParams.ACCEL_HOLD_RESET_FRAMES). The VCU still reads the real pedal."""
+  return create_accel_tap(packer, vehicle_state, 0.)

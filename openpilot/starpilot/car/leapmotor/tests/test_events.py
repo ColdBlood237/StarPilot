@@ -51,3 +51,17 @@ def test_driver_cancels_stay_quiet():
   for _ in range(60):
     ev.update(state(True, True), state(True, True), None)
   assert drop(ev, state(False, False)).contains(ET.IMMEDIATE_DISABLE)
+
+
+def test_lift_off_notice():
+  # carstate asks for it while the stock ACC is about to cancel: a warning, not a disengagement or a low speed alert
+  cs = state(True, True)
+  cs.gasPressed = cs.lowSpeedAlert = True
+  events = car_events().update(cs, state(True, True), None)
+  assert EventName.manualRestart in events.names
+  assert not events.contains(ET.IMMEDIATE_DISABLE) and not events.contains(ET.USER_DISABLE)
+  events.events = [e for e in events.names if e != EventName.belowSteerSpeed]  # selfdrived runs its own low speed advisory
+  alert = next(a for a in events.create_alerts([ET.WARNING]) if a.alert_type.startswith('manualRestart'))
+  assert alert.alert_text_1 == "Lift Off Accelerator Briefly"
+  cs.lowSpeedAlert = False
+  assert EventName.manualRestart not in car_events().update(cs, state(True, True), None).names

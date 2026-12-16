@@ -40,6 +40,11 @@ class CarController(CarControllerBase):
     self.tap_frames = 0  # frames of the current resume tap, 0 when not tapping
     self.tap_released_frames = 0
     self.tap_cooldown = 0
+    self.release_frames = 0  # frames of the current accelerator release shown to the camera, 0 when none
+    self.release_seen_frames = 0
+    self.release_tried = False  # once per hold
+    self.override_lka: dict | None = None  # the camera's last frame before that release
+    self.override_lka_frames = 0
 
   def update_ramp_boost(self, lat_active: bool, CS) -> int:
     """Extra LCC_RAMP steps: one more per frame while the wheel lags the command at low speed, one fewer once it is
@@ -122,6 +127,61 @@ class CarController(CarControllerBase):
       return True
     return False
 
+  def accel_release(self, CC, CS) -> bool:
+    """Whether to show the camera a released accelerator this frame (see CarControllerParams.ACCEL_HOLD_RESET_FRAMES).
+
+    Once per hold, while the driver overrides the engaged ACC (ACC_STATE 1). Ends 0.3 s later if the camera took it
+    (ACC_STATE 3), after 0.5 s if not, and at once if the driver brakes or lifts off, ACC drops, or the camera warns or
+    brakes hard.
+    """
+    params = CarControllerParams
+    camera = CS.adas_lka
+    acc_state = int(camera["ACC_STATE"]) if camera is not None else 0
+    ok = (self.CP.openpilotLongitudinalControl and CC.enabled and not CC.cruiseControl.cancel and CS.out.cruiseState.enabled and
+          CS.out.gasPressed and not CS.out.brakePressed and not CS.out.stockFcw and CS.vehicle_state is not None and
+          CS.out.gearShifter == structs.CarState.GearShifter.drive and CS.out.vEgoRaw > params.ACCEL_RELEASE_MIN_SPEED and
+          camera is not None and float(camera["ACC_ACCEL_REQ"]) > params.STOCK_BRAKE_PASSTHROUGH)
+
+    if self.release_frames > 0:
+      self.release_seen_frames += acc_state == 3
+      seen = self.release_seen_frames >= params.ACCEL_RELEASE_SEEN_FRAMES
+      if (not ok or acc_state not in (1, 3) or self.release_frames >= params.ACCEL_RELEASE_MAX_FRAMES or
+          (seen and self.release_frames >= params.ACCEL_RELEASE_MIN_FRAMES)):
+        if seen and self.release_frames >= params.ACCEL_RELEASE_MIN_FRAMES:
+          CS.accel_hold_frames = 0
+          CS.accel_release_shown = True
+        self.release_frames = 0
+        return False
+      self.release_frames += 1
+      return True
+
+    if CS.accel_hold_frames < params.ACCEL_HOLD_RESET_FRAMES:
+      self.release_tried = False
+    elif ok and acc_state == 1 and not self.release_tried and CS.accel_release_works:
+      self.release_tried = True
+      self.release_frames = 1
+      self.release_seen_frames = 0
+      self.override_lka = dict(camera)
+      self.override_lka_frames = 0
+      return True
+    return False
+
+  def camera_frame(self, CS) -> dict:
+    """The camera frame to rebuild. While the camera believes the accelerator is released, the VCU keeps getting the
+    override frame from just before, so the car never sees ACC take over under the driver's foot. The live frame is back
+    as soon as the camera sees the pedal again, asks for hard braking or drops ACC, or the driver does anything else."""
+    camera = CS.adas_lka if CS.adas_lka is not None else self.adas_lka_idle
+    if self.override_lka is None:
+      return camera
+    self.override_lka_frames += 1
+    waiting = self.release_frames > 0 or int(camera["ACC_STATE"]) == 3
+    if (not waiting or self.override_lka_frames > 2 * CarControllerParams.ACCEL_RELEASE_MAX_FRAMES // CarControllerParams.STEER_STEP or
+        int(camera["ACC_STATE"]) not in (1, 3) or float(camera["ACC_ACCEL_REQ"]) <= CarControllerParams.STOCK_BRAKE_PASSTHROUGH or
+        not CS.out.gasPressed or CS.out.brakePressed or not CS.out.cruiseState.enabled):
+      self.override_lka = None
+      return camera
+    return self.override_lka
+
   def update(self, CC, CS, now_nanos):
     actuators = CC.actuators
     can_sends = []
@@ -140,9 +200,10 @@ class CarController(CarControllerBase):
         max_angle = get_max_angle_vm(CS.out.vEgoRaw, self.VM, CarControllerParams)
         lat_active = lat_active and abs(CS.out.steeringAngleDeg) < max_angle - 1.0
 
+    release_accel = self.accel_release(CC, CS)
     eps_fresh = self.update_steer_blend(lat_active, CS, now_nanos)
     if self.frame % CarControllerParams.STEER_STEP == 0:
-      camera_lka = CS.adas_lka if CS.adas_lka is not None else self.adas_lka_idle
+      camera_lka = self.camera_frame(CS)
       self.apply_angle_last = apply_steer_angle_limits_vm(actuators.steeringAngleDeg, self.apply_angle_last, CS.out.vEgoRaw,
                                                           CS.out.steeringAngleDeg, lat_active, CarControllerParams, self.VM)
       lat_accel = self.VM.calc_curvature(math.radians(self.apply_angle_last), CS.out.vEgoRaw, 0.) * CS.out.vEgoRaw ** 2
@@ -173,6 +234,8 @@ class CarController(CarControllerBase):
     # VEHICLE_STATE is 100 Hz too)
     if self.resume_tap(CC, CS):
       can_sends.append(leapmotorcan.create_accel_tap(self.packer, CS.vehicle_state, CarControllerParams.RESUME_TAP_PEDAL))
+    elif release_accel:
+      can_sends.append(leapmotorcan.create_accel_release(self.packer, CS.vehicle_state))
 
     self.lat_active_last = lat_active
     new_actuators = actuators.as_builder()

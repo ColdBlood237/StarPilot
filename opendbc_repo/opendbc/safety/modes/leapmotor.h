@@ -43,12 +43,19 @@
 // the car's frame of the same counter were all ignored. So the car's own frame is held back from the camera for this
 // long after each copy (openpilot sends one every 10 ms while it taps).
 #define LEAPMOTOR_TAP_FWD_BLOCK_US 30000U
+// Accelerator release (device build): the stock ACC cancels itself after 60 s of a held accelerator. While the driver
+// really presses it and the car moves, openpilot may show the camera the pedal released (exactly 0), with longitudinal
+// control, controls allowed and the brake released: for 0.6 s at most, every 40 s at most. The VCU never sees it.
+#define LEAPMOTOR_RELEASE_MAX_US 600000U
+#define LEAPMOTOR_RELEASE_PERIOD_US 40000000U
 
 static bool leapmotor_longitudinal = false;
 static int leapmotor_camera_accel[LEAPMOTOR_CAMERA_ACCEL_HISTORY];  // the camera's ADAS_LKA.ACC_ACCEL_REQ, raw
 static uint8_t leapmotor_camera_accel_idx = 0U;
 static bool leapmotor_tap_sent = false;
 static uint32_t leapmotor_tap_last_ts = 0U;
+static bool leapmotor_release_started = false;
+static uint32_t leapmotor_release_start_ts = 0U;
 
 static void leapmotor_reset_camera_accel(void) {
   for (uint8_t i = 0U; i < LEAPMOTOR_CAMERA_ACCEL_HISTORY; i++) {
@@ -178,7 +185,19 @@ static bool leapmotor_tx_hook(const CANPacket_t *msg) {
     bool stopped = vehicle_speed.max <= LEAPMOTOR_TAP_MAX_SPEED;
     bool pedal_ok = msg->data[11] <= LEAPMOTOR_TAP_MAX_PEDAL;  // ACCEL_PEDAL
     bool brake_bit = GET_BIT(msg, 99U);                         // BRAKE_PRESSED
-    tx = leapmotor_longitudinal && controls_allowed && stopped && !brake_pressed && !brake_bit && pedal_ok;
+    tx = leapmotor_longitudinal && controls_allowed && !brake_pressed && !brake_bit;
+    if (stopped) {
+      tx = tx && pedal_ok;
+    } else {
+      // the accelerator release, only as described at LEAPMOTOR_RELEASE_MAX_US
+      uint32_t elapsed = safety_get_ts_elapsed(microsecond_timer_get(), leapmotor_release_start_ts);
+      bool new_window = !leapmotor_release_started || (elapsed >= LEAPMOTOR_RELEASE_PERIOD_US);
+      tx = tx && gas_pressed && (msg->data[11] == 0U) && (new_window || (elapsed < LEAPMOTOR_RELEASE_MAX_US));
+      if (tx && new_window) {
+        leapmotor_release_started = true;
+        leapmotor_release_start_ts = microsecond_timer_get();
+      }
+    }
     if (tx) {
       leapmotor_tap_sent = true;
       leapmotor_tap_last_ts = microsecond_timer_get();
@@ -235,6 +254,8 @@ static safety_config leapmotor_init(uint16_t param) {
   leapmotor_reset_camera_accel();
   leapmotor_tap_sent = false;
   leapmotor_tap_last_ts = 0U;
+  leapmotor_release_started = false;
+  leapmotor_release_start_ts = 0U;
 
   static const CanMsg LEAPMOTOR_TX_MSGS[] = {
     {LEAPMOTOR_ADAS_LKA, LEAPMOTOR_MAIN_BUS, 32, .check_relay = true},

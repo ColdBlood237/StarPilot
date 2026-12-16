@@ -102,6 +102,19 @@ class CarControllerParams:
   RESUME_TAP_MAX_SPEED = 0.5  # m/s; must match LEAPMOTOR_TAP_MAX_SPEED in opendbc/safety/modes/leapmotor.h
   RESUME_TAP_MIN_ACCEL = 0.1  # m/s^2, openpilot's request that counts as wanting to go
 
+  # Accelerator hold (device build). The stock ACC cancels itself 60 s after the accelerator goes down, if it is never
+  # released: 60.0-60.5 s on 5 of 5 such cancels, counted from the press even when ACC was engaged later. The camera drops
+  # first, the VCU 30 ms later (route 00000071), so openpilot shows the camera a short release (create_accel_release)
+  # before that. If the camera does not take it, the driver is asked to lift off instead.
+  ACCEL_HOLD_RESET_FRAMES = 5000  # 50 s at 100 Hz
+  ACCEL_HOLD_NOTICE_FRAMES = (5200, 6100)  # ask the driver from 52 s; the stock ACC cancels at 60 s
+  ACCEL_HOLD_CANCEL_FRAMES = (5900, 6200)  # an ACC cancel here means the reset did not help
+  ACCEL_HOLD_RELEASE_FRAMES = 30  # a real release of 0.3 s restarted the 60 s (route 00000069)
+  ACCEL_RELEASE_MIN_FRAMES = 30  # show the release for at least 0.3 s
+  ACCEL_RELEASE_MAX_FRAMES = 50  # and at most 0.5 s; the panda allows 0.6 s every 40 s
+  ACCEL_RELEASE_SEEN_FRAMES = 5  # frames of ACC_STATE 3 that show the camera took it
+  ACCEL_RELEASE_MIN_SPEED = 1.  # m/s; above LEAPMOTOR_TAP_MAX_SPEED in opendbc/safety/modes/leapmotor.h
+
 
 class LeapmotorSafetyFlags(IntFlag):
   LONG_CONTROL = 1

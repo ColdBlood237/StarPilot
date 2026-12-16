@@ -31,8 +31,37 @@ class CarState(CarStateBase):
     self.eps_torque_lagged = FirstOrderFilter(0., CarControllerParams.EPS_TORQUE_LAG, DT_CTRL)
     self.powertrain_state: dict | None = None
     self.vehicle_state: dict | None = None
+    # how long the accelerator has been held: since the press, and since the camera last saw it released
+    self.accel_press_frames = 0
+    self.accel_hold_frames = 0
+    self.accel_released_frames = 0
+    self.accel_release_shown = False  # the controller reset the camera's timer during this press
+    self.accel_release_works = True
+    self.frames_since_stalk_cancel = 1000
+    self.cruise_enabled_last = False
     self.dashboard_limit = LimitTracker()
     self.stalk_cancel = False
+
+  def update_accel_hold(self, gas: bool, brake: bool, cruise: bool, acc_state: int) -> bool:
+    """Track the stock ACC's 60 s accelerator limit (see CarControllerParams.ACCEL_HOLD_RESET_FRAMES).
+    Returns whether to ask the driver to lift off."""
+    params = CarControllerParams
+    self.frames_since_stalk_cancel = 0 if self.stalk_cancel else self.frames_since_stalk_cancel + 1
+    if (self.cruise_enabled_last and not cruise and gas and not brake and self.accel_release_shown and
+        self.frames_since_stalk_cancel > 50 and
+        params.ACCEL_HOLD_CANCEL_FRAMES[0] <= self.accel_press_frames <= params.ACCEL_HOLD_CANCEL_FRAMES[1]):
+      self.accel_release_works = False  # it cancelled anyway: only ask the driver for the rest of the drive
+    self.cruise_enabled_last = cruise
+
+    self.accel_released_frames = 0 if gas else self.accel_released_frames + 1
+    if self.accel_released_frames >= params.ACCEL_HOLD_RELEASE_FRAMES:
+      self.accel_press_frames = self.accel_hold_frames = 0
+      self.accel_release_shown = False
+    elif gas or self.accel_press_frames > 0:
+      self.accel_press_frames += 1
+      self.accel_hold_frames += 1
+    start, end = params.ACCEL_HOLD_NOTICE_FRAMES
+    return cruise and gas and acc_state == 1 and start <= self.accel_hold_frames < end
 
   def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]
@@ -126,6 +155,9 @@ class CarState(CarStateBase):
     # for the accelerator, the controller answers with a short accelerator press of its own (see
     # CarControllerParams.CAMERA_HOLD_ACCEL). With the stock ACC, the hold is reported and the driver resumes.
     ret.cruiseState.standstill = ret.cruiseState.enabled and ret.standstill and not self.CP.openpilotLongitudinalControl
+    # shown as the lift-off notice, not as a low speed alert (see starpilot/car/leapmotor/events.py)
+    ret.lowSpeedAlert = self.update_accel_hold(ret.gasPressed, ret.brakePressed, ret.cruiseState.enabled,
+                                               int(cp_cam.vl['ADAS_LKA']['ACC_STATE']))
     # the camera's forward collision warning, shown by openpilot too
     ret.stockFcw = bool(cp_cam.vl['ROAD_SIGNS']['FCW'])
     # the camera's posted speed limit, as the cluster shows it; offered to the speed limit controller as the dashboard

@@ -382,6 +382,48 @@ class TestLeapmotorLongitudinalSafety(TestLeapmotorSafety, common.LongitudinalAc
               self.assertEqual(expected, self._tx(self._tap_msg(pedal_raw, brake_bit)),
                                (allowed, speed, brake, brake_bit, pedal_raw))
 
+  def _hold_gas(self, gas=True):
+    self.assertTrue(self._rx(self._user_gas_msg(gas)))
+
+  def test_accel_release(self):
+    # moving: only a released pedal, and only while the driver really presses it, with the brake off and controls allowed
+    for allowed in (False, True):
+      for gas in (False, True):
+        for brake_bit in (False, True):
+          for pedal_raw in (0, 1, 30):
+            self.setUp()
+            self._set_speed(20)
+            self._hold_gas(gas)
+            self.safety.set_controls_allowed(allowed)
+            self.assertEqual(allowed and gas and not brake_bit and pedal_raw == 0, self._tx(self._tap_msg(pedal_raw, brake_bit)),
+                             (allowed, gas, brake_bit, pedal_raw))
+    self.setUp()
+    self._set_speed(20)
+    self.assertTrue(self._rx(self.packer.make_can_msg_safety("VEHICLE_STATE", 0, {"ACCEL_PEDAL": 20, "BRAKE_PRESSED": 1})))
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._tx(self._tap_msg(0)))
+
+  def test_accel_release_time_limits(self):
+    # 0.6 s at most, then not again until 40 s after the start of the last one
+    t0 = 5_000_000
+    self._set_speed(20)
+    self._hold_gas()
+    self.safety.set_controls_allowed(True)
+    for dt, ok in ((0, True), (10_000, True), (599_999, True), (600_000, False), (39_999_999, False), (40_000_000, True),
+                   (40_599_999, True), (40_600_000, False)):
+      self.safety.set_timer(t0 + dt)
+      self.assertEqual(ok, self._tx(self._tap_msg(0)), dt)
+    # a blocked copy does not start a window, and a new drive starts clean
+    self.setUp()
+    self._set_speed(20)
+    self._hold_gas()
+    self.safety.set_controls_allowed(True)
+    self.safety.set_timer(t0)
+    self.assertFalse(self._tx(self._tap_msg(1)))
+    self.safety.set_timer(t0 + 1_000_000)
+    self.assertTrue(self._tx(self._tap_msg(0)))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(0, VEHICLE_STATE))  # the car's own frame is held back
+
   def test_resume_tap_speed_boundary(self):
     # 0.500 m/s is a standstill for the tap, 0.501 m/s is not (vehicle_speed in mm/s: 1.80 km/h on every wheel is 500,
     # one wheel at 1.81 km/h makes the mean 1.8025 km/h, 501)

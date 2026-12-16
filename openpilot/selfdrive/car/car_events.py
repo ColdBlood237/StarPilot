@@ -116,6 +116,8 @@ class CarEvents:
       if self.leapmotor_cancel is not None and self.leapmotor_cancel.update(CS, CS_prev):
         from openpilot.starpilot.car.leapmotor.events import announce
         announce(events)
+      if CS.lowSpeedAlert:  # carstate asks the driver to lift off the accelerator
+        events.add(EventName.manualRestart)
 
     return events
 

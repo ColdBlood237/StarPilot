@@ -192,6 +192,92 @@ class TestLeapmotorCan(unittest.TestCase):
         self.assertEqual(ret.cruiseState.standstill, not long)
         self.assertIsNotNone(CS.vehicle_state)
 
+  def _hold_setup(self):
+    from types import SimpleNamespace
+    from opendbc.car.leapmotor.carstate import CarState
+    CP = get_safety_CP()
+    CP.openpilotLongitudinalControl = True
+    CS = CarState(CP)
+    msg = DBC("leapmotor_b10").addr_to_msg[0xB6]
+    CS.vehicle_state = {n: s.get_raw_value(bytes.fromhex(REAL_VEHICLE_STATE[0])) * s.factor + s.offset for n, s in msg.sigs.items()}
+    controller = CarController(DBC_NAMES, CP)
+    CC = SimpleNamespace(enabled=True, cruiseControl=SimpleNamespace(cancel=False))
+
+    def step(acc=1, gas=True, brake=False, cruise=True, accel_req=1.0, fcw=False, speed=20.):
+      CS.out = structs.CarState(vEgoRaw=speed, gasPressed=gas, brakePressed=brake, stockFcw=fcw,
+                                gearShifter=structs.CarState.GearShifter.drive)
+      CS.out.cruiseState.enabled = cruise
+      CS.adas_lka = {"ACC_STATE": acc, "ACC_ACCEL_REQ": accel_req}
+      notice = CS.update_accel_hold(gas, brake, cruise, acc)
+      release = controller.accel_release(CC, CS)
+      return release, controller.camera_frame(CS), notice
+    return CS, controller, CC, step
+
+  def test_accel_release_restarts_the_hold(self):
+    P = CarControllerParams
+    CS, controller, _, step = self._hold_setup()
+    for _ in range(P.ACCEL_HOLD_RESET_FRAMES - 1):
+      self.assertFalse(step()[0])
+    # at 50 s: shown as released; the camera answers 0.1 s later and may ask for braking, which the VCU never sees
+    out = [step(acc=1 if i < 10 else 3, accel_req=1.0 if i < 10 else -1.5) for i in range(60)]
+    self.assertEqual([o[0] for o in out], [True] * P.ACCEL_RELEASE_MIN_FRAMES + [False] * (60 - P.ACCEL_RELEASE_MIN_FRAMES))
+    self.assertTrue(all(o[1]["ACC_STATE"] == 1 and o[1]["ACC_ACCEL_REQ"] == 1.0 for o in out[:45]))
+    # the camera sees the pedal again: its live frame is back, and the next 50 s start over
+    self.assertEqual(step(acc=1, accel_req=0.4)[1]["ACC_ACCEL_REQ"], 0.4)
+    self.assertLess(CS.accel_hold_frames, 100)
+    steps = [step() for _ in range(P.ACCEL_HOLD_RESET_FRAMES - 200)]
+    self.assertFalse(any(s[0] or s[2] for s in steps))
+    self.assertTrue(any(step()[0] for _ in range(200)))
+
+  def test_accel_release_ignored_by_the_camera(self):
+    # the camera keeps ACC_STATE 1: one try of 0.5 s, then the driver is asked to lift off from 52 s
+    P = CarControllerParams
+    _, _, _, step = self._hold_setup()
+    out = [step() for _ in range(P.ACCEL_HOLD_NOTICE_FRAMES[1] + 100)]
+    self.assertEqual(sum(o[0] for o in out), P.ACCEL_RELEASE_MAX_FRAMES)
+    self.assertEqual([i + 1 for i, o in enumerate(out) if o[2]], list(range(*P.ACCEL_HOLD_NOTICE_FRAMES)))
+    # lifting off for 0.3 s ends it and allows the next try
+    for _ in range(P.ACCEL_HOLD_RELEASE_FRAMES):
+      self.assertFalse(step(gas=False, acc=3)[2])
+    self.assertTrue(any(step()[0] for _ in range(P.ACCEL_HOLD_RESET_FRAMES + 5)))
+
+  def test_accel_release_stops_at_once(self):
+    P = CarControllerParams
+    for kwargs in ({"brake": True}, {"gas": False}, {"cruise": False}, {"fcw": True}, {"acc": 2}, {"acc": 3, "accel_req": -2.0}):
+      with self.subTest(**kwargs):
+        CS, _, _, step = self._hold_setup()
+        while not step()[0]:
+          pass
+        release, frame, _ = step(**kwargs)
+        self.assertFalse(release)
+        if "fcw" not in kwargs:
+          self.assertIs(frame, CS.adas_lka)
+        self.assertFalse(any(step()[0] for _ in range(300)))  # not again in this hold
+    # never with the stock ACC, at a standstill, or while the camera does not see an override
+    for setup in ("stock", "stopped", "light"):
+      _, controller, _, step = self._hold_setup()
+      controller.CP.openpilotLongitudinalControl = setup != "stock"
+      self.assertFalse(any(step(speed=0. if setup == "stopped" else 20., acc=3 if setup == "light" else 1)[0]
+                           for _ in range(P.ACCEL_HOLD_RESET_FRAMES + 100)), setup)
+
+  def test_accel_release_gives_up_when_the_car_cancels_anyway(self):
+    P = CarControllerParams
+    CS, _, _, step = self._hold_setup()
+    for _ in range(P.ACCEL_HOLD_RESET_FRAMES + 10):
+      step()
+    for _ in range(30):
+      step(acc=3)
+    self.assertTrue(CS.accel_release_shown)
+    while CS.accel_press_frames < 6000:
+      step()
+    step(cruise=False, acc=2)
+    self.assertFalse(CS.accel_release_works)
+    for _ in range(P.ACCEL_HOLD_RELEASE_FRAMES):
+      step(gas=False)
+    out = [step() for _ in range(5500)]
+    self.assertFalse(any(o[0] for o in out))
+    self.assertTrue(any(o[2] for o in out))
+
   def test_rebuild_changes_only_steering(self):
     for kind, frames in REAL_ADAS_LKA.items():
       for hexdata in frames:
@@ -363,7 +449,7 @@ class TestLeapmotorCan(unittest.TestCase):
       CC = car_structs.CarControl()
       CC.latActive = True
       CC.actuators.steeringAngleDeg = command
-      CS = SimpleNamespace(driver_override=False, driver_override_tracking=False, adas_lka=None, steering_timestamp=0,
+      CS = SimpleNamespace(accel_hold_frames=0, vehicle_state=None, driver_override=False, driver_override_tracking=False, adas_lka=None, steering_timestamp=0,
                            powertrain_state=None, out=SimpleNamespace(steeringAngleDeg=-43., vEgoRaw=33 / 3.6, steeringTorqueEps=130))
       controller.lat_active_last, controller.apply_angle_last = True, command  # steering, the wheel following
       CS.driver_override = True
@@ -428,7 +514,7 @@ class TestLeapmotorCan(unittest.TestCase):
       CC = car_structs.CarControl()
       CC.latActive = True
       CC.actuators.steeringAngleDeg = wanted
-      CS = SimpleNamespace(driver_override=False, adas_lka=None, powertrain_state=None, steering_timestamp=0,
+      CS = SimpleNamespace(accel_hold_frames=0, vehicle_state=None, driver_override=False, adas_lka=None, powertrain_state=None, steering_timestamp=0,
                            out=SimpleNamespace(steeringAngleDeg=wheel, vEgoRaw=kph / 3.6, steeringTorqueEps=0))
       controller.update(CC.as_reader(), CS, 0)
       return controller.lat_active_last
@@ -445,7 +531,7 @@ class TestLeapmotorCan(unittest.TestCase):
     CP = get_safety_CP()
     baseline, candidate = [CarController(DBC_NAMES, CP) for _ in range(2)]
     CC = structs.CarControl(latActive=True)
-    CS = SimpleNamespace(driver_override=False, driver_override_tracking=False, adas_lka=None, powertrain_state=None,
+    CS = SimpleNamespace(accel_hold_frames=0, vehicle_state=None, driver_override=False, driver_override_tracking=False, adas_lka=None, powertrain_state=None,
                          steering_timestamp=0, out=structs.CarState(vEgoRaw=25.))
     step = leapmotorcan.LCC_RAMP_STEP
 
@@ -503,7 +589,7 @@ class TestLeapmotorCan(unittest.TestCase):
 
     controller = CarController(DBC_NAMES, get_safety_CP())
     CC = structs.CarControl(latActive=True)
-    CS = SimpleNamespace(driver_override=False, driver_override_tracking=False, adas_lka=None, powertrain_state=None,
+    CS = SimpleNamespace(accel_hold_frames=0, vehicle_state=None, driver_override=False, driver_override_tracking=False, adas_lka=None, powertrain_state=None,
                          steering_timestamp=0, out=structs.CarState(vEgoRaw=12.))
     for frame in range(160):
       now = (frame + 1) * 10_000_000
