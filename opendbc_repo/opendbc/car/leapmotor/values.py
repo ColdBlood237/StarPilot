@@ -87,6 +87,9 @@ class CarControllerParams:
   # path is not yet known and may use this field. Stock ACC went below it on 0.02% of engaged frames.
   STOCK_BRAKE_PASSTHROUGH = -2.0  # m/s^2
 
+  # The camera sends ADAS_LKA every 20 ms. Its emergency braking requests are dropped once its last frame is this old.
+  CAMERA_MAX_AGE_NS = 200_000_000
+
   # Resume tap. After a stop behind a close lead (openpilot stopped 3.3-6.2 m behind it on 21 of 21 such stops, never
   # at 7.7 m or more) the camera holds the car, asks for -0.5 m/s^2 and waits for the accelerator. If openpilot pulls
   # away during that hold, the camera cancels ACC 3.2 s after the car moves; a stalk push does not release it. So when
@@ -95,7 +98,7 @@ class CarControllerParams:
   # the camera let go at once for 12% (raw 30), after 2 s for 5% (raw 13), never for 0.4-4%
   RESUME_TAP_PEDAL = 12.0  # %; must match LEAPMOTOR_TAP_MAX_PEDAL in opendbc/safety/modes/leapmotor.h
   RESUME_TAP_MAX_FRAMES = 50  # 0.5 s at 100 Hz: give up if the camera has not let go by then
-  RESUME_TAP_RELEASED_FRAMES = 5  # keep pressing this long after the camera shows the override (ACC_STATE 1)
+  RESUME_TAP_RELEASED_FRAMES = 5  # keep pressing this long after the camera shows the override (ACC_STATE 5)
   # 1.5 s before another tap. openpilot's plan can flick to go for 0.1-0.4 s at a standstill; the camera then holds
   # again about 1 s after a tap that the car did not follow.
   RESUME_TAP_COOLDOWN_FRAMES = 150
@@ -103,7 +106,7 @@ class CarControllerParams:
   RESUME_TAP_MIN_ACCEL = 0.1  # m/s^2, openpilot's request that counts as wanting to go
 
   # Accelerator hold (device build). The stock ACC cancels itself 60 s after the camera yields to the accelerator
-  # (ACC_STATE 3 to 1; 59.97-60.03 s on route 00000079), and a camera that takes over again in between starts over. If
+  # (ACC_STATE 3 to 5; 59.97-60.03 s on route 00000079), and a camera that takes over again in between starts over. If
   # ACC was engaged with the accelerator already down, the hold before that counts too (route 00000071).
   # The camera takes over when the pedal is released (raw 7 or less) and the VCU's override flag, bit 29 of
   # POWERTRAIN_STATE, is off: it was off at all 147 logged takeovers, and on when the camera ignored a released pedal on

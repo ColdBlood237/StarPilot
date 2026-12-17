@@ -99,12 +99,30 @@ def lcc_ramp_next(word: int, lat_active: bool, target: int) -> int:
   return word
 
 
+# ADAS_LKA.ACC_STATE
+ACC_ENGAGED = 3
+ACC_OVERRIDDEN = (1, 5)  # passive, or overridden by the accelerator; 7 is a failure of the camera's ACC
+
+# The camera's emergency braking requests (front, rear, parking) in ADAS_LKA
+BRAKE_REQUESTS = ("AEB_BRAKE_REQ", "AEB_HOLD_REQ", "EBA_REQ", "RCTB_BRAKE_REQ", "RAEB_BRAKE_REQ", "MEB_BRAKE_REQ")
+
+
+def camera_emergency(camera_lka: dict) -> bool:
+  """Whether the camera asks for emergency braking (AEB_MODE 2-4 is partial or full braking, or holding the car)."""
+  return any(camera_lka.get(sig, 0) for sig in BRAKE_REQUESTS) or int(camera_lka.get("AEB_MODE", 0)) in (2, 3, 4)
+
+
+def without_brake_requests(camera_lka: dict) -> dict:
+  """The frame without those requests: for a camera frame too old to act on."""
+  return {**camera_lka, **dict.fromkeys(BRAKE_REQUESTS, 0)}
+
+
 def create_steering_control(packer, camera_lka: dict, apply_angle: float, lat_active: bool, lcc_ramp: int = LCC_RAMP_IDLE,
                             accel: float | None = None):
   """Rebuild ADAS_LKA (0x83) from the camera's latest frame, replacing only the steering fields.
 
-  Every other field (ACC state, acceleration request, set speed, constants) is copied unchanged, so the
-  stock ACC keeps working while openpilot steers. The packer recomputes the E2E checksum and runs its own
+  Every other field (ACC state, acceleration request, set speed, emergency braking, constants) is copied unchanged,
+  so the stock ACC and AEB keep working while openpilot steers. The DBC defines every bit of the frame for that. The packer recomputes the E2E checksum and runs its own
   counter, since the EPS only ever sees openpilot's frames once the camera's are blocked.
   While steering, LCC_RAMP carries lcc_ramp (see lcc_ramp_next); otherwise it is the camera's.
   With openpilot longitudinal, accel (m/s^2) replaces the camera's ACC_ACCEL_REQ; None keeps the camera's.

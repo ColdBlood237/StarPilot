@@ -82,10 +82,11 @@ class CarController(CarControllerBase):
     """openpilot's acceleration request for ADAS_LKA, or None to send the camera's.
 
     Only while the stock ACC is engaged (ACC_STATE 3): the camera keeps engagement, the standstill hold and the
-    accelerator override (ACC_STATE 1), and its request goes through unchanged then. When the camera asks for hard
+    accelerator override (ACC_STATE 5), and its request goes through unchanged then, as during its emergency braking. When the camera asks for hard
     braking, openpilot never asks for less.
     """
-    if not (self.CP.openpilotLongitudinalControl and CC.longActive and int(camera_lka["ACC_STATE"]) == 3):
+    if not (self.CP.openpilotLongitudinalControl and CC.longActive and int(camera_lka["ACC_STATE"]) == leapmotorcan.ACC_ENGAGED) or \
+       leapmotorcan.camera_emergency(camera_lka):
       return None
     accel = float(np.clip(CC.actuators.accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))
     camera_accel = float(camera_lka["ACC_ACCEL_REQ"])
@@ -97,12 +98,12 @@ class CarController(CarControllerBase):
     """Whether to send the camera an accelerator press this frame (see CarControllerParams.CAMERA_HOLD_ACCEL).
 
     Starts when openpilot wants to go while the car is stopped in Drive and the camera holds it, and stops a few frames
-    after the camera shows the override (ACC_STATE 1), after RESUME_TAP_MAX_FRAMES, or as soon as the car moves, the
+    after the camera shows the override (ACC_STATE 5), after RESUME_TAP_MAX_FRAMES, or as soon as the car moves, the
     driver brakes or openpilot lets go.
     """
     camera = CS.adas_lka
     if self.tap_frames > 0:
-      if camera is not None and int(camera["ACC_STATE"]) == 1:
+      if camera is not None and int(camera["ACC_STATE"]) in leapmotorcan.ACC_OVERRIDDEN:
         self.tap_released_frames += 1
       done = (self.tap_released_frames >= CarControllerParams.RESUME_TAP_RELEASED_FRAMES or
               self.tap_frames >= CarControllerParams.RESUME_TAP_MAX_FRAMES or
@@ -118,7 +119,7 @@ class CarController(CarControllerBase):
       self.tap_cooldown -= 1
       return False
 
-    holding = (camera is not None and int(camera["ACC_STATE"]) == 3 and
+    holding = (camera is not None and int(camera["ACC_STATE"]) == leapmotorcan.ACC_ENGAGED and not leapmotorcan.camera_emergency(camera) and
                abs(float(camera["ACC_ACCEL_REQ"]) - CarControllerParams.CAMERA_HOLD_ACCEL) < 0.01)
     if (self.CP.openpilotLongitudinalControl and CC.longActive and holding and CS.out.standstill and
         CS.out.gearShifter == structs.CarState.GearShifter.drive and not CS.out.brakePressed and not CS.out.gasPressed and
@@ -131,7 +132,7 @@ class CarController(CarControllerBase):
   def accel_release(self, CC, CS) -> bool:
     """Whether to show the camera a released accelerator this frame (see CarControllerParams.ACCEL_HOLD_RESET_FRAMES).
 
-    Once per hold, while the driver overrides the engaged ACC (ACC_STATE 1). Ends as soon as the camera took over
+    Once per hold, while the driver overrides the engaged ACC (ACC_STATE 5). Ends as soon as the camera took over
     (ACC_STATE 3), after ACCEL_RELEASE_MAX_FRAMES if it did not, and at once if the driver brakes or lifts off, ACC
     drops, or the camera warns or brakes hard. One that the camera did not take is the last of the drive.
     """
@@ -142,11 +143,12 @@ class CarController(CarControllerBase):
           CS.out.gasPressed and not CS.out.brakePressed and not CS.out.stockFcw and CS.vehicle_state is not None and
           CS.powertrain_state is not None and
           CS.out.gearShifter == structs.CarState.GearShifter.drive and CS.out.vEgoRaw > params.ACCEL_RELEASE_MIN_SPEED and
-          camera is not None and float(camera["ACC_ACCEL_REQ"]) > params.STOCK_BRAKE_PASSTHROUGH)
+          camera is not None and float(camera["ACC_ACCEL_REQ"]) > params.STOCK_BRAKE_PASSTHROUGH and
+          not leapmotorcan.camera_emergency(camera))
 
     if self.release_frames > 0:
-      self.release_seen_frames += acc_state == 3
-      ignored = acc_state not in (1, 3) or self.release_frames >= params.ACCEL_RELEASE_MAX_FRAMES
+      self.release_seen_frames += acc_state == leapmotorcan.ACC_ENGAGED
+      ignored = acc_state not in (leapmotorcan.ACC_ENGAGED, *leapmotorcan.ACC_OVERRIDDEN) or self.release_frames >= params.ACCEL_RELEASE_MAX_FRAMES
       if not ok or ignored or self.release_seen_frames >= params.ACCEL_RELEASE_SEEN_FRAMES:
         if ignored and self.release_seen_frames < params.ACCEL_RELEASE_SEEN_FRAMES:
           CS.accel_release_works = False
@@ -157,7 +159,7 @@ class CarController(CarControllerBase):
 
     if CS.accel_hold_frames < params.ACCEL_HOLD_RESET_FRAMES:
       self.release_tried = False
-    elif ok and acc_state == 1 and not self.release_tried and CS.accel_release_works:
+    elif ok and acc_state in leapmotorcan.ACC_OVERRIDDEN and not self.release_tried and CS.accel_release_works:
       self.release_tried = True
       self.release_frames = 1
       self.release_seen_frames = 0
@@ -176,9 +178,10 @@ class CarController(CarControllerBase):
     if self.override_lka is None:
       return camera
     self.override_lka_frames += 1
-    waiting = self.release_frames > 0 or int(camera["ACC_STATE"]) == 3
+    waiting = self.release_frames > 0 or int(camera["ACC_STATE"]) == leapmotorcan.ACC_ENGAGED
     if (not waiting or self.override_lka_frames > CarControllerParams.ACCEL_RELEASE_HIDE_FRAMES or
-        int(camera["ACC_STATE"]) not in (1, 3) or float(camera["ACC_ACCEL_REQ"]) <= CarControllerParams.STOCK_BRAKE_PASSTHROUGH or
+        int(camera["ACC_STATE"]) not in (leapmotorcan.ACC_ENGAGED, *leapmotorcan.ACC_OVERRIDDEN) or leapmotorcan.camera_emergency(camera) or
+        float(camera["ACC_ACCEL_REQ"]) <= CarControllerParams.STOCK_BRAKE_PASSTHROUGH or
         not CS.out.gasPressed or CS.out.brakePressed or not CS.out.cruiseState.enabled):
       self.override_lka = None
       return camera
@@ -206,6 +209,9 @@ class CarController(CarControllerBase):
     eps_fresh = self.update_steer_blend(lat_active, CS, now_nanos)
     if self.frame % CarControllerParams.STEER_STEP == 0:
       camera_lka = self.camera_frame(CS)
+      # never keep braking on an emergency request the camera no longer sends
+      if now_nanos - CS.adas_lka_timestamp > CarControllerParams.CAMERA_MAX_AGE_NS:
+        camera_lka = leapmotorcan.without_brake_requests(camera_lka)
       self.apply_angle_last = apply_steer_angle_limits_vm(actuators.steeringAngleDeg, self.apply_angle_last, CS.out.vEgoRaw,
                                                           CS.out.steeringAngleDeg, lat_active, CarControllerParams, self.VM)
       lat_accel = self.VM.calc_curvature(math.radians(self.apply_angle_last), CS.out.vEgoRaw, 0.) * CS.out.vEgoRaw ** 2

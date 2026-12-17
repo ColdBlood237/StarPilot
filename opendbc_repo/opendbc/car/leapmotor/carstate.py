@@ -5,6 +5,7 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.common.filter_simple import FirstOrderFilter
 from opendbc.car.dashboard_speed_limit import Tracker as LimitTracker, leapmotor_sign, parser_expiry
 from opendbc.car.interfaces import CarStateBase
+from opendbc.car.leapmotor.leapmotorcan import ACC_OVERRIDDEN
 from opendbc.car.leapmotor.values import DBC, CarControllerParams
 
 GearShifter = structs.CarState.GearShifter
@@ -20,6 +21,7 @@ class CarState(CarStateBase):
     self.steering_angle_last = 0.0
     self.steering_timestamp = 0
     self.adas_lka: dict | None = None
+    self.adas_lka_timestamp = 0
     self.lka_received_seen = False
     self.driver_override_frames = 0
     self.driver_override = False
@@ -60,7 +62,7 @@ class CarState(CarStateBase):
       self.accel_hold_frames = 0
     elif gas or self.accel_hold_frames > 0:
       self.accel_hold_frames += 1
-    return cruise and gas and acc_state == 1 and self.accel_hold_frames >= params.ACCEL_HOLD_NOTICE_FRAMES
+    return cruise and gas and acc_state in ACC_OVERRIDDEN and self.accel_hold_frames >= params.ACCEL_HOLD_NOTICE_FRAMES
 
   def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]
@@ -145,8 +147,8 @@ class CarState(CarStateBase):
     ret.buttonEvents = create_button_events(int(self.stalk_cancel), int(prev_cancel), {1: ButtonType.cancel})
     # latest VCU frame, copied by the controller to cancel ACC; None until received
     self.powertrain_state = dict(cp.vl['POWERTRAIN_STATE']) if cp.ts_nanos['POWERTRAIN_STATE']['COUNTER'] > 0 else None
-    # ACC_STATE: 1 not ready (Park, brake, accelerator override), 2 ready, 3 engaged. Engaged also counts as
-    # available so that an accelerator override (state 1 while engaged) does not raise wrongCarMode
+    # ACC_STATE: 1 not ready (Park, brake), 2 ready, 3 engaged, 5 accelerator override, 7 failure. Engaged also counts as
+    # available so that an accelerator override (state 5 while engaged) does not raise wrongCarMode
     ret.cruiseState.available = ret.cruiseState.enabled or int(cp_cam.vl['ADAS_LKA']['ACC_STATE']) in (2, 3)
     ret.cruiseState.speed = cp_cam.vl['ADAS_LKA']['ACC_SET_SPEED'] * CV.KPH_TO_MS
     ret.cruiseState.speedCluster = ret.cruiseState.speed
@@ -165,6 +167,7 @@ class CarState(CarStateBase):
       status, value_mps = leapmotor_sign(int(cp_cam.vl['ROAD_SIGNS']['SPEED_LIMIT']))
       self.dashboard_limit.update(timestamp, status, value_mps, valid_until_ns=expiry)
     # latest camera frame, rebuilt by the controller; None until the camera's 0x83 has been received
+    self.adas_lka_timestamp = cp_cam.ts_nanos['ADAS_LKA']['COUNTER']
     self.adas_lka = dict(cp_cam.vl['ADAS_LKA']) if cp_cam.ts_nanos['ADAS_LKA']['COUNTER'] > 0 else None
 
     return ret

@@ -35,28 +35,55 @@ BO_ 397 EPS_STEERING: 32 XXX
 BO_ 131 ADAS_LKA: 32 XXX
  SG_ CHECKSUM : 0|8@1+ (1,0) [0|255] "" XXX
  SG_ COUNTER : 8|4@1+ (1,0) [0|15] "" XXX
- SG_ ACC_STATE : 25|2@1+ (1,0) [0|3] "" XXX
- SG_ UNKNOWN_27 : 27|3@1+ (1,0) [0|7] "" XXX
+ SG_ UNKNOWN_12 : 12|13@1+ (1,0) [0|8191] "" XXX
+ SG_ ACC_STATE : 25|3@1+ (1,0) [0|7] "" XXX
+ SG_ UNKNOWN_28 : 28|2@1+ (1,0) [0|3] "" XXX
  SG_ UNKNOWN_30 : 30|1@1+ (1,0) [0|1] "" XXX
  SG_ UNKNOWN_31 : 31|1@1+ (1,0) [0|1] "" XXX
  SG_ ACC_ACCEL_REQ : 32|8@1+ (0.05,-5) [-5|7.75] "m/s^2" XXX
  SG_ ASSIST_OFF : 40|1@1+ (1,0) [0|1] "" XXX
+ SG_ UNKNOWN_41 : 41|3@1+ (1,0) [0|7] "" XXX
  SG_ ASSIST_OFF_2 : 44|1@1+ (1,0) [0|1] "" XXX
+ SG_ UNKNOWN_45 : 45|1@1+ (1,0) [0|1] "" XXX
  SG_ ACC_SET_SPEED : 46|11@1+ (0.2,0) [0|409.4] "km/h" XXX
+ SG_ UNKNOWN_57 : 57|3@1+ (1,0) [0|7] "" XXX
  SG_ UNKNOWN_60 : 60|1@1+ (1,0) [0|1] "" XXX
- SG_ CONSTANT_72 : 72|8@1+ (1,0) [0|255] "" XXX
+ SG_ UNKNOWN_61 : 61|3@1+ (1,0) [0|7] "" XXX
+ SG_ AEB_ACCEL_REQ : 64|16@1+ (0.0005,-16) [-16|16.7675] "m/s^2" XXX
+ SG_ AEB_BRAKE_REQ : 80|1@1+ (1,0) [0|1] "" XXX
  SG_ UNKNOWN_81 : 81|4@1+ (1,0) [0|15] "" XXX
+ SG_ UNKNOWN_85 : 85|3@1+ (1,0) [0|7] "" XXX
  SG_ UNKNOWN_88 : 88|1@1+ (1,0) [0|1] "" XXX
- SG_ UNKNOWN_90 : 90|5@1+ (1,0) [0|31] "" XXX
+ SG_ AEB_HOLD_REQ : 89|1@1+ (1,0) [0|1] "" XXX
+ SG_ UNKNOWN_90 : 90|1@1+ (1,0) [0|1] "" XXX
+ SG_ AEB_MODE : 91|3@1+ (1,0) [0|7] "" XXX
+ SG_ AEB_AVAILABLE : 94|1@1+ (1,0) [0|1] "" XXX
+ SG_ EBA_REQ : 95|1@1+ (1,0) [0|1] "" XXX
  SG_ UNKNOWN_96 : 96|3@1+ (1,0) [0|7] "" XXX
  SG_ LCC_STEERING_ACTIVE_COPY : 99|1@1+ (1,0) [0|1] "" XXX
  SG_ UNKNOWN_100 : 100|2@1+ (1,0) [0|3] "" XXX
+ SG_ UNKNOWN_102 : 102|2@1+ (1,0) [0|3] "" XXX
  SG_ STEER_ANGLE_REQ : 104|16@1+ (-0.02,649.8) [-661|650] "deg" XXX
+ SG_ UNKNOWN_120 : 120|8@1+ (1,0) [0|255] "" XXX
  SG_ LCC_RAMP : 128|16@1+ (1,0) [0|65535] "" XXX
+ SG_ UNKNOWN_144 : 144|3@1+ (1,0) [0|7] "" XXX
  SG_ UNKNOWN_147 : 147|1@1+ (1,0) [0|1] "" XXX
+ SG_ UNKNOWN_148 : 148|4@1+ (1,0) [0|15] "" XXX
  SG_ CONSTANT_152 : 152|8@1+ (1,0) [0|255] "" XXX
+ SG_ UNKNOWN_160 : 160|16@1+ (1,0) [0|65535] "" XXX
  SG_ UNKNOWN_176 : 176|1@1+ (1,0) [0|1] "" XXX
+ SG_ UNKNOWN_177 : 177|2@1+ (1,0) [0|3] "" XXX
  SG_ ACC_OVERRIDE : 179|1@1+ (1,0) [0|1] "" XXX
+ SG_ UNKNOWN_180 : 180|1@1+ (1,0) [0|1] "" XXX
+ SG_ RCTB_BRAKE_REQ : 181|1@1+ (1,0) [0|1] "" XXX
+ SG_ UNKNOWN_182 : 182|11@1+ (1,0) [0|2047] "" XXX
+ SG_ RAEB_BRAKE_REQ : 193|1@1+ (1,0) [0|1] "" XXX
+ SG_ UNKNOWN_194 : 194|1@1+ (1,0) [0|1] "" XXX
+ SG_ MEB_BRAKE_REQ : 195|1@1+ (1,0) [0|1] "" XXX
+ SG_ UNKNOWN_196 : 196|16@1+ (1,0) [0|65535] "" XXX
+ SG_ UNKNOWN_212 : 212|16@1+ (1,0) [0|65535] "" XXX
+ SG_ UNKNOWN_228 : 228|16@1+ (1,0) [0|65535] "" XXX
+ SG_ UNKNOWN_244 : 244|12@1+ (1,0) [0|4095] "" XXX
 
 BO_ 389 VEHICLE_ACCEL: 16 XXX
  SG_ CHECKSUM : 0|8@1+ (1,0) [0|255] "" XXX
@@ -74,26 +101,47 @@ BO_ 656 BODY_CONTROL: 8 XXX
 BO_ 183 POWERTRAIN_STATE: 32 XXX
  SG_ CHECKSUM : 0|8@1+ (1,0) [0|255] "" XXX
  SG_ COUNTER : 8|4@1+ (1,0) [0|15] "" XXX
- SG_ ASSIST_ENGAGED : 30|1@1+ (1,0) [0|1] "" XXX
- SG_ STALK_PUSH : 40|2@1+ (1,0) [0|3] "" XXX
- SG_ TORQUE_DEMAND : 56|8@1+ (1,0) [0|0] "raw" XXX
+ SG_ UNKNOWN_12 : 12|6@1+ (1,0) [0|63] "" XXX
  SG_ UNKNOWN_18 : 18|1@1+ (1,0) [0|1] "" XXX
+ SG_ UNKNOWN_19 : 19|7@1+ (1,0) [0|127] "" XXX
  SG_ UNKNOWN_26 : 26|4@1+ (1,0) [0|15] "" XXX
+ SG_ ASSIST_ENGAGED : 30|1@1+ (1,0) [0|1] "" XXX
+ SG_ UNKNOWN_31 : 31|2@1+ (1,0) [0|3] "" XXX
  SG_ UNKNOWN_33 : 33|1@1+ (1,0) [0|1] "" XXX
+ SG_ UNKNOWN_34 : 34|2@1+ (1,0) [0|3] "" XXX
  SG_ UNKNOWN_36 : 36|2@1+ (1,0) [0|3] "" XXX
+ SG_ UNKNOWN_38 : 38|2@1+ (1,0) [0|3] "" XXX
+ SG_ STALK_PUSH : 40|2@1+ (1,0) [0|3] "" XXX
  SG_ UNKNOWN_42 : 42|3@1+ (1,0) [0|7] "" XXX
+ SG_ UNKNOWN_45 : 45|5@1+ (1,0) [0|31] "" XXX
  SG_ UNKNOWN_50 : 50|4@1+ (1,0) [0|15] "" XXX
+ SG_ UNKNOWN_54 : 54|1@1+ (1,0) [0|1] "" XXX
  SG_ UNKNOWN_55 : 55|1@1+ (1,0) [0|1] "" XXX
+ SG_ TORQUE_DEMAND : 56|8@1+ (1,0) [0|0] "raw" XXX
  SG_ UNKNOWN_64 : 64|11@1+ (1,0) [0|2047] "" XXX
+ SG_ UNKNOWN_75 : 75|5@1+ (1,0) [0|31] "" XXX
  SG_ UNKNOWN_80 : 80|11@1+ (1,0) [0|2047] "" XXX
+ SG_ UNKNOWN_91 : 91|4@1+ (1,0) [0|15] "" XXX
  SG_ UNKNOWN_95 : 95|1@1+ (1,0) [0|1] "" XXX
+ SG_ UNKNOWN_96 : 96|1@1+ (1,0) [0|1] "" XXX
  SG_ UNKNOWN_97 : 97|10@1+ (1,0) [0|1023] "" XXX
+ SG_ UNKNOWN_107 : 107|5@1+ (1,0) [0|31] "" XXX
  SG_ UNKNOWN_112 : 112|11@1+ (1,0) [0|2047] "" XXX
+ SG_ UNKNOWN_123 : 123|5@1+ (1,0) [0|31] "" XXX
  SG_ UNKNOWN_128 : 128|7@1+ (1,0) [0|127] "" XXX
+ SG_ UNKNOWN_135 : 135|1@1+ (1,0) [0|1] "" XXX
  SG_ UNKNOWN_136 : 136|11@1+ (1,0) [0|2047] "" XXX
+ SG_ UNKNOWN_147 : 147|4@1+ (1,0) [0|15] "" XXX
  SG_ UNKNOWN_151 : 151|2@1+ (1,0) [0|3] "" XXX
+ SG_ UNKNOWN_153 : 153|1@1+ (1,0) [0|1] "" XXX
  SG_ UNKNOWN_154 : 154|14@1+ (1,0) [0|16383] "" XXX
+ SG_ UNKNOWN_168 : 168|1@1+ (1,0) [0|1] "" XXX
  SG_ UNKNOWN_169 : 169|12@1+ (1,0) [0|4095] "" XXX
+ SG_ UNKNOWN_181 : 181|16@1+ (1,0) [0|65535] "" XXX
+ SG_ UNKNOWN_197 : 197|16@1+ (1,0) [0|65535] "" XXX
+ SG_ UNKNOWN_213 : 213|16@1+ (1,0) [0|65535] "" XXX
+ SG_ UNKNOWN_229 : 229|16@1+ (1,0) [0|65535] "" XXX
+ SG_ UNKNOWN_245 : 245|11@1+ (1,0) [0|2047] "" XXX
 
 BO_ 182 VEHICLE_STATE: 16 XXX
  SG_ CHECKSUM : 0|8@1+ (1,0) [0|255] "" XXX
@@ -163,14 +211,15 @@ CM_ SG_ 397 ADAS_LKA_TIMEOUT "CONFIRMED by the camera-unplug test: 3 with the ca
 CM_ SG_ 397 STEER_ANGLE "CONFIRMED by filmed holds: raw moves about 4450 per 90 deg and 9000 per 180 deg. Sign CONFIRMED: positive = left (openpilot convention); raw rises to the right (r +0.98 against the comma gyro in the figure-eights). Factor is negative so openpilot reads left-positive. Lock is about -515/+522 deg, or 2.9 turns, which the driver confirmed. Centre 32490 from the filmed centre holds; a few counts may remain.";
 CM_ SG_ 397 STEER_SPEED_ABS "INFERRED: one count is about 202 raw per second, or 4.04 deg/s, R2 0.99 or better on 5 datasets; 4 assumed, the same as the Leapmotor T03 DBC. Magnitude only, no sign.";
 CM_ SG_ 397 STEER_TORQUE_DRIVER "INFERRED: driver steering torque, positive = left (openpilot convention). Raw 57 and 100 while held still at left and right lock, exactly 78 hands off; raw rises when steering right (r +0.54 to +0.81 with the steering rate on 3 traces). Hands-off LCC never exceeds 3, manual steering while moving reaches 7 (p90) to 20. Unit unknown.";
-CM_ BO_ 131 "Layout INFERRED from 396,908 frames on 16 traces (5 days): 166 of 256 bits never change; every bit that is not always zero is defined here, so unpack-then-pack reproduces recorded frames exactly. 50 Hz, sent by the ADAS unit.";
-CM_ SG_ 131 ACC_STATE "INFERRED, strong: 3 while ACC/LCC engaged, 2 when ACC is ready, 1 when not ready (Park, brake pressed) or overridden by the accelerator while engaged (96-100% of those frames have the pedal pressed, on 8 traces).";
+CM_ BO_ 131 "50 Hz, sent by the ADAS unit. Every one of the 256 bits is defined, so unpack-then-pack reproduces any frame exactly: openpilot replaces this frame, which also carries the emergency braking request (AEB_*, *_BRAKE_REQ), and a bit that is not defined would be lost. UNKNOWN_ fields are copied as-is.";
+CM_ SG_ 131 ACC_STATE "The ACC mode. 1 in Park or with the brake pressed, 2 ready, 3 engaged, 5 overridden by the accelerator, 7 failure (route 00000079 20:09: 5, 7 for 0.2 s, 2, and the car dropped ACC). Value names from a Leapmotor A10 DBC, they match the B10 logs.";
 CM_ SG_ 131 ACC_ACCEL_REQ "INFERRED, strong: the ACC acceleration request. Leads the measured acceleration (0x185 LONG_ACCEL) by about 250 ms, r +0.85 to +0.96 on 8 traces; fit gives zero at raw 99.9 and 0.045 m/s^2 per step (0.05 used, residual 0.08 m/s^2). Raw 100 (0) whenever not engaged.";
 CM_ SG_ 131 ACC_OVERRIDE "INFERRED: set exactly when ACC_STATE drops to 1 while engaged, i.e. accelerator override (frame-for-frame match on 8 traces).";
 CM_ SG_ 131 ASSIST_OFF_2 "INFERRED: identical to ASSIST_OFF on every frame.";
-CM_ SG_ 131 CONSTANT_72 "CONSTANT: 125 (0x7D) on every recorded frame. Meaning unknown; must be sent as-is.";
+CM_ SG_ 131 AEB_ACCEL_REQ "Raw 32000 (0) on every recorded frame. Name and layout from the DBC of a Leapmotor A10 (its OTA firmware), not seen active on the B10.";
 CM_ SG_ 131 CONSTANT_152 "CONSTANT: 125 (0x7D) on every recorded frame. Meaning unknown; must be sent as-is.";
-CM_ SG_ 131 UNKNOWN_90 "UNKNOWN: 28 on nearly every frame; a handful of other values. Copied from the camera frame.";
+CM_ SG_ 131 AEB_BRAKE_REQ "Name and layout from the DBC of a Leapmotor A10 (its OTA firmware), not seen active on the B10.";
+CM_ SG_ 131 AEB_MODE "6 (available) while driving, 7 (failure) for a moment after ignition. Value names from a Leapmotor A10 DBC.";
 CM_ SG_ 131 STEER_ANGLE_REQ "INFERRED, strong: the LCC steering angle request, same encoding as STEER_ANGLE (positive = left; r 1.000 with it). On 5 routes it leads the measured angle (0x18D) by 70-100 ms while LCC steers, and the request-minus-measured gap tracks the LCC torque (r +0.35 to +0.59). In manual driving it lags by 20-30 ms, so it echoes the measured angle when not steering. Sent by the ADAS unit (its own clock, with 0x142/0x229/0x2D1/0x2D5). No torque request found in this frame. The camera sends it (it vanished with the camera unplugged), and the EPS followed openpilot's copy both ways with LCC_STEERING_ACTIVE_COPY set and the LCC_RAMP word.";
 CM_ SG_ 389 SEATBELT_REMINDER "INFERRED, NOT the belt state: matches the belt only before READY. While driving it follows standstill (0 when stopped, 1 when moving) with the belt buckled, which made openpilot refuse to engage from a stop. Use SEATBELT.DRIVER_SEATBELT_UNLATCHED.";
 CM_ SG_ 656 BLINKER_LEFT "CONFIRMED by filmed step order: left, right, then hazards. Flips every 0.40 s. Both blinker bits on means hazards.";
@@ -220,4 +269,5 @@ CM_ SG_ 589 CHECKSUM "CONFIRMED: AUTOSAR E2E Profile 2, as opendbc volkswagen_mq
 CM_ SG_ 589 COUNTER "CONFIRMED: rolling 0-15, one step per frame.";
 VAL_ 182 GEAR 0 "P" 1 "R" 2 "N" 3 "D" ;
 VAL_ 183 STALK_PUSH 0 "NONE" 1 "SINGLE" 2 "DOUBLE" 3 "UP_CANCEL" ;
-VAL_ 131 ACC_STATE 1 "NOT_READY_INFERRED" 2 "READY_INFERRED" 3 "ENGAGED_INFERRED" ;
+VAL_ 131 ACC_STATE 0 "OFF" 1 "PASSIVE" 2 "STANDBY" 3 "ACTIVE" 4 "BRAKE_ONLY" 5 "OVERRIDE" 6 "SUSPEND" 7 "FAILURE" ;
+VAL_ 131 AEB_MODE 0 "OFF" 1 "WARNING" 2 "PARTIAL_BRAKING" 3 "FULL_BRAKING" 4 "STOP" 5 "ON" 6 "AVAILABLE" 7 "FAILURE" ;
